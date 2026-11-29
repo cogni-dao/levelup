@@ -318,6 +318,7 @@ export function runGraphWithScope(params: {
       llmService,
       usageSource,
       runId: req.runId,
+      graphId: req.graphId,
       ...(params.runKind ? { runKind: params.runKind } : {}),
       ...(ctx?.actorUserId && ctx.actorUserId !== COGNI_SYSTEM_PRINCIPAL_USER_ID
         ? { actorUserId: ctx.actorUserId, subjectUserId: ctx.actorUserId }

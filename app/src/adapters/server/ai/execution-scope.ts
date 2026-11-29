@@ -35,6 +35,8 @@ export interface ExecutionScope {
   readonly subjectUserId?: string | undefined;
   /** The run this scope serves, set by the launcher (`runGraphWithScope`); every run write records it as the run (task.0133). */
   readonly runId?: string;
+  /** Host-selected graph, used for graph-specific product policy. */
+  readonly graphId?: string;
   /** The run record's kind (`graph_runs.run_kind`), host-set when the record names one. Absent when the record is missing or unreadable: the write then carries no `Run:` line. */
   readonly runKind?: WriteRunKind;
   /** Chat-only temporary tech debt — browser disconnect, not durable cancellation. */

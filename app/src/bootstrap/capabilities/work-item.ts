@@ -49,6 +49,7 @@ import {
 } from "@cogni/work-items";
 import { WorkItemPatchConflictError } from "@cogni/ai-tools";
 import { WorkItemRevisionConflictError } from "@cogni/work-items/adapters/doltgres";
+import { findExecutionScope } from "@/adapters/server/ai/execution-scope";
 import type { WorkItemsDoltgresPort } from "@/ports/server";
 
 /**
@@ -171,6 +172,18 @@ export function createWorkItemCapability(
     async patch(input): Promise<WorkItemInfo> {
       const writer = deps.backlogWriter;
       if (writer) {
+        if (findExecutionScope()?.graphId === "langgraph:operating-review") {
+          const allowed = new Set(["priority", "labels", "summary", "status"]);
+          if (Object.keys(input.set).some((key) => !allowed.has(key))) {
+            throw new Error("Operating Review may only update priority, labels, summary and status");
+          }
+          if (input.set.status !== undefined) {
+            const current = (await list({ ids: [input.id], limit: 1 })).items.find((item) => item.id === input.id);
+            if (current?.status !== "needs_triage" || !["needs_research", "needs_design", "needs_implement"].includes(input.set.status)) {
+              throw new Error("Operating Review may only route needs_triage items");
+            }
+          }
+        }
         let attribution: WriteAttribution;
         try {
           attribution = writer.attribution();

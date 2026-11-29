@@ -98,6 +98,63 @@ describe("shared evaluation capability", () => {
       expect(await tool.execute({ ...input, set: { status: "needs_implementation_review" } })).toMatchObject({ success: false, code, from: "needs_implement", to: "needs_implementation_review", missing: "pr" });
     }
   });
+	it("restricts Operating Review before the writer while other graphs retain their fields", async () => {
+		const f = fixture();
+		const scope = {
+			billing: {},
+			llmService: {},
+			usageSource: "litellm",
+			graphId: "langgraph:operating-review",
+		} as unknown as ExecutionScope;
+		const update = (set: Parameters<typeof f.capability.patch>[0]["set"]) =>
+			runInScope(scope, () =>
+				f.capability.patch({
+					id: item.id,
+					expectedRevision: 3,
+					reason: "Review backlog",
+					set,
+				}),
+			);
+		await expect(update({ title: "Forbidden" })).rejects.toThrow(/only update/);
+		await expect(update({ status: "needs_design" })).rejects.toThrow(
+			/only route/,
+		);
+		expect(f.patch).not.toHaveBeenCalled();
+		f.list.mockResolvedValueOnce({
+			items: [{ ...item, status: "needs_triage" }],
+		});
+		await update({
+			status: "needs_design",
+			priority: 2,
+			labels: ["triaged"],
+			summary: "Reviewed",
+		});
+		expect(f.patch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				expectedRevision: 3,
+				set: {
+					status: "needs_design",
+					priority: 2,
+					labels: ["triaged"],
+					summary: "Reviewed",
+				},
+			}),
+			{ actor: "actor-a" },
+		);
+		await expect(update({ status: "done" })).rejects.toThrow(/only route/);
+		await runInScope({ ...scope, graphId: "langgraph:cogni" }, () =>
+			f.capability.patch({
+				id: item.id,
+				expectedRevision: 3,
+				reason: "Authorized work",
+				set: { title: "Allowed" },
+			}),
+		);
+		expect(f.patch).toHaveBeenLastCalledWith(
+			expect.objectContaining({ set: { title: "Allowed" } }),
+			{ actor: "actor-a" },
+		);
+	});
   it("compiles released schemas without a private tool catalog", () => {
     const tools = [...LEVELUP_LOCAL_TOOL_BUNDLE, ...LEVELUP_SHARED_TOOL_BUNDLE];
     const bindings = Object.fromEntries(tools.map(({ contract }) => [contract.name, { execute: async () => ({}) }]));
