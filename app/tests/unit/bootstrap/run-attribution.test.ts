@@ -4,24 +4,28 @@
 /**
  * Module: `@tests/unit/bootstrap/run-attribution`
  * Purpose: A graph-tool write records the run's acting identity (`principalId`) and the run; a run with no acting identity writes nothing.
- * Scope: This node's binding of the package builders over a real execution scope. Does not touch stores or routes.
+ * Scope: Host bindings over real execution scope; superclass spies are local seams, not durable Dolt proof.
  * Side-effects: none
  * Links: src/bootstrap/run-attribution.ts, task.0175
  * @internal
  */
 
 import { bindEdoToolCapability } from "@cogni/knowledge-store";
+import { DoltgresKnowledgeStoreAdapter } from "@cogni/knowledge-store/adapters/doltgres";
 import {
 	createWorkItemWriters,
 	type WorkItemArtifactDeps,
 	type WorkItemQueryPort,
 } from "@cogni/work-items";
-import { describe, expect, it, vi } from "vitest";
+import type { Sql } from "postgres";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type ExecutionScope,
 	runInScope,
 } from "@/adapters/server/ai/execution-scope";
 import { createWorkItemCapability } from "@/bootstrap/capabilities/work-item";
+import { GraphKnowledgeStore } from "@/bootstrap/graph-knowledge-store";
+import * as runBinding from "@/bootstrap/run-attribution";
 import {
 	runAttribution,
 	runAttributionScope,
@@ -159,4 +163,100 @@ describe("run attribution binding", () => {
 			expect(edoStore.getChain).toHaveBeenCalledOnce();
 		},
 	);
+});
+
+// The released formatter is real. Only the public superclass write boundary is
+// spied: candidate validation must still inspect the actual durable Dolt commit.
+describe("raw graph knowledge attribution at public superclass seam", () => {
+	afterEach(() => vi.restoreAllMocks());
+	const makeStore = () => {
+		const unsafe = vi.fn().mockResolvedValue([]);
+		return {
+			store: new GraphKnowledgeStore({ sql: { unsafe } as unknown as Sql }),
+			unsafe,
+		};
+	};
+	const input = {
+		operationId: "opaque-operation",
+		message: "knowledge: update",
+	};
+
+	it.each([
+		{ subjectUserId: "S", kind: "system_scheduled" as const },
+		{ subjectUserId: undefined, kind: "system_webhook" as const },
+	])("forwards actor P, requester and run facts %j", async (facts) => {
+		const admitted = vi
+			.spyOn(DoltgresKnowledgeStoreAdapter.prototype, "withWrite")
+			.mockResolvedValue("commit-result");
+		const { store } = makeStore();
+		const callback = vi.fn();
+		const result = await runInScope(
+			scope({
+				principalId: "P",
+				subjectUserId: facts.subjectUserId,
+				runId: "run-213",
+				runKind: facts.kind,
+			}),
+			() => store.withWrite(input, callback),
+		);
+		expect(result).toBe("commit-result");
+		expect(admitted).toHaveBeenCalledExactlyOnceWith(
+			{
+				operationId: "opaque-operation",
+				message: facts.subjectUserId
+					? "knowledge: update by actor:P\nRequested-by: S\nRun: run-213 system_scheduled"
+					: "knowledge: update by actor:P\nRun: run-213 system_webhook",
+			},
+			callback,
+		);
+		expect(admitted.mock.contexts[0]).toBe(store);
+		expect(input).toEqual({
+			operationId: "opaque-operation",
+			message: "knowledge: update",
+		});
+	});
+
+	it.each([
+		{ principalId: undefined },
+		{ runId: undefined },
+		{ runKind: undefined },
+		{ principalId: "forged\nactor" },
+	])(
+		"refuses incomplete or invalid host facts before admission %j",
+		(missing) => {
+			const admitted = vi.spyOn(
+				DoltgresKnowledgeStoreAdapter.prototype,
+				"withWrite",
+			);
+			const { store } = makeStore();
+			const callback = vi.fn();
+			expect(() =>
+				runInScope(
+					scope({
+						principalId: "P",
+						subjectUserId: "S",
+						runId: "run-213",
+						runKind: "user_immediate",
+						...missing,
+					}),
+					() => store.withWrite(input, callback),
+				),
+			).toThrow();
+			expect(admitted).not.toHaveBeenCalled();
+			expect(callback).not.toHaveBeenCalled();
+		},
+	);
+
+	it("keeps inherited reads available without requesting attribution", async () => {
+		const attribution = vi.spyOn(runBinding, "runAttribution");
+		const admitted = vi.spyOn(
+			DoltgresKnowledgeStoreAdapter.prototype,
+			"withWrite",
+		);
+		const { store, unsafe } = makeStore();
+		expect(await store.getKnowledge("entry-213")).toBeNull();
+		expect(unsafe).toHaveBeenCalledOnce();
+		expect(attribution).not.toHaveBeenCalled();
+		expect(admitted).not.toHaveBeenCalled();
+	});
 });

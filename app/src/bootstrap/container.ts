@@ -186,6 +186,7 @@ import {
 	createPrFactsPort,
 	resolveWorkItemsPrRepos,
 } from "@/bootstrap/capabilities/work-item-pr-facts";
+import { GraphKnowledgeStore } from "@/bootstrap/graph-knowledge-store";
 import type { RateLimitBypassConfig } from "@/bootstrap/http/wrapPublicRoute";
 import { localReadinessPreflight } from "@/bootstrap/local-readiness-preflight";
 import { createApproversNodeAdminAuthority } from "@/bootstrap/node-admin-gate";
@@ -933,7 +934,12 @@ function createContainer(): Container {
 			// Compute receipts and skipped invalid definitions must reach Loki.
 			log: (event) => log.info(event, "metric.event"),
 		});
-		knowledgeCapability = createKnowledgeCapability(knowledgePort);
+		knowledgeCapability = createKnowledgeCapability(
+			new GraphKnowledgeStore({
+				sql: doltClient,
+				writerSession: knowledgeWriter,
+			}),
+		);
 		const listGoals =
 			knowledgeCapability.listActiveGoals?.bind(knowledgeCapability);
 		if (listGoals)
