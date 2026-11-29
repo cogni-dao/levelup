@@ -172,6 +172,7 @@ export function createWorkItemCapability(
     async patch(input): Promise<WorkItemInfo> {
       const writer = deps.backlogWriter;
       if (writer) {
+        let expectedRevision = input.expectedRevision;
         if (findExecutionScope()?.graphId === "langgraph:operating-review") {
           const allowed = new Set(["priority", "labels", "summary", "status"]);
           if (Object.keys(input.set).some((key) => !allowed.has(key))) {
@@ -182,6 +183,11 @@ export function createWorkItemCapability(
             if (current?.status !== "needs_triage" || !["needs_research", "needs_design", "needs_implement"].includes(input.set.status)) {
               throw new Error("Operating Review may only route needs_triage items");
             }
+            // The product restriction and caller CAS must describe the same snapshot.
+            if (expectedRevision !== undefined && expectedRevision !== current.revision) {
+              throw new WorkItemPatchConflictError(input.id, expectedRevision, current.revision);
+            }
+            expectedRevision = current.revision;
           }
         }
         let attribution: WriteAttribution;
@@ -196,7 +202,7 @@ export function createWorkItemCapability(
           const updated = await writer.store.patch(
             toWorkItemsPatchInput({
               id: input.id,
-              expectedRevision: input.expectedRevision,
+              expectedRevision,
               reason: input.reason,
               cites: input.cites,
               set: input.set,

@@ -177,3 +177,113 @@ describe("catalog attribution boundary", () => {
     expect(() => runInScope(unbound, runAttribution)).toThrow(/no acting principal/);
   });
 });
+
+describe("Operating Review snapshot CAS", () => {
+	const scope = {
+		billing: {},
+		llmService: {},
+		usageSource: "litellm",
+		graphId: "langgraph:operating-review",
+	} as unknown as ExecutionScope;
+
+	it.each([undefined, 3])(
+		"refuses concurrent advancement with caller revision %s",
+		async (expectedRevision) => {
+			let current: WorkItem = { ...item, status: "needs_triage" };
+			const snapshot = current;
+			const mutations = vi.fn();
+			const patch = vi.fn(async (input) => {
+				if (
+					input.expectedRevision !== undefined &&
+					input.expectedRevision !== current.revision
+				) {
+					throw new WorkItemRevisionConflictError(
+						item.id,
+						input.expectedRevision,
+						current.revision,
+					);
+				}
+				mutations();
+				current = { ...current, ...input.set, revision: current.revision + 1 };
+				return current;
+			});
+			const capability = createWorkItemCapability({
+				workItemQuery: {
+					list: async () => {
+						// Another writer advances after the checked snapshot was read.
+						current = {
+							...current,
+							status: "needs_implementation_review",
+							revision: 4,
+						};
+						return { items: [snapshot] };
+					},
+				} as unknown as WorkItemQueryPort,
+				backlogWriter: {
+					store: { patch },
+					attribution: () => ({ actor: "reviewer" }),
+				},
+			});
+			await expect(
+				runInScope(scope, () =>
+					capability.patch({
+						id: item.id,
+						reason: "Route triage",
+						expectedRevision,
+						set: { status: "needs_design" },
+					}),
+				),
+			).rejects.toMatchObject({
+				name: "WorkItemPatchConflictError",
+				expectedRevision: 3,
+				currentRevision: 4,
+			});
+			expect(mutations).not.toHaveBeenCalled();
+			expect(current).toMatchObject({
+				status: "needs_implementation_review",
+				revision: 4,
+			});
+		},
+	);
+
+	it.each([2, 4])(
+		"rejects caller revision %s that differs from the checked snapshot",
+		async (expectedRevision) => {
+			const f = fixture();
+			f.list.mockResolvedValue({
+				items: [{ ...item, status: "needs_triage" }],
+			});
+			await expect(
+				runInScope(scope, () =>
+					f.capability.patch({
+						id: item.id,
+						reason: "Route triage",
+						expectedRevision,
+						set: { status: "needs_design" },
+					}),
+				),
+			).rejects.toMatchObject({
+				name: "WorkItemPatchConflictError",
+				expectedRevision,
+				currentRevision: 3,
+			});
+			expect(f.patch).not.toHaveBeenCalled();
+		},
+	);
+
+	it("uses the triage snapshot revision when the caller omits it", async () => {
+		const f = fixture();
+		f.list.mockResolvedValue({ items: [{ ...item, status: "needs_triage" }] });
+		await runInScope(scope, () =>
+			f.capability.patch({
+				id: item.id,
+				reason: "Route triage",
+				set: { status: "needs_design" },
+			}),
+		);
+		expect(f.patch).toHaveBeenCalledWith(
+			expect.objectContaining({ expectedRevision: 3 }),
+			{ actor: "actor-a" },
+		);
+	});
+});
