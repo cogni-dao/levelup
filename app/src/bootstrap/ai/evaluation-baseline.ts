@@ -24,7 +24,20 @@ export const LEVELUP_SHARED_TOOL_BUNDLE = SHARED_TOOL_BUNDLE.filter((tool) => ba
   const local = localById.get(shared.contract.name);
   return local ? { ...shared, contract: { ...local.contract, ...shared.contract } } : shared;
 });
-export const LEVELUP_LOCAL_TOOL_BUNDLE = CORE_TOOL_BUNDLE.filter((tool) => !baselineIds.has(tool.contract.name));
+// The local work-item transition writes state. The package guard excludes every write tool that declares no `requires`, so it declares the
+// scope the published `core__work_item_update` uses: a graph acting as `node-ai` runs it once a node admin turns `work_item:transition` On.
+const TRANSITION_REQUIRES = {
+  scope: "work_item:transition",
+  kind: "node",
+  subject: "member",
+  label: "Move work items between statuses",
+  description: "Lets the AI change a work item's status or fields.",
+} as const;
+export const LEVELUP_LOCAL_TOOL_BUNDLE = CORE_TOOL_BUNDLE.filter((tool) => !baselineIds.has(tool.contract.name)).map((tool) =>
+  tool.contract.name === "core__work_item_transition"
+    ? ({ ...tool, contract: { ...tool.contract, requires: TRANSITION_REQUIRES } } as typeof tool)
+    : tool
+);
 export type LevelupCatalogBoundTool = CatalogBoundTool | SharedCatalogBoundTool;
 export const LEVELUP_CORE_TOOL_BUNDLE: readonly LevelupCatalogBoundTool[] = [
   ...LEVELUP_LOCAL_TOOL_BUNDLE, ...LEVELUP_SHARED_TOOL_BUNDLE,

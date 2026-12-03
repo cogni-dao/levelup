@@ -380,6 +380,31 @@ describe("LangGraphInProcProvider", () => {
       }
     });
 
+    it("gives every graph that carries a scoped or write tool a principal, so an admin grant can open it", () => {
+      const scoped = new Set(
+        LEVELUP_CORE_TOOL_BUNDLE.filter(
+          (tool) =>
+            (tool.contract as { requires?: unknown }).requires !== undefined ||
+            tool.contract.effect !== "read_only"
+        ).map((tool) => tool.contract.name)
+      );
+      const without = Object.entries(LANGGRAPH_CATALOG)
+        .filter(
+          ([, entry]) =>
+            entry.toolIds.some((id) => scoped.has(id)) && !entry.principal
+        )
+        .map(([name]) => name);
+      expect(without).toEqual([]);
+      for (const name of [
+        "brain",
+        "operating-review",
+        "autoresearch-single-lane",
+        "autoresearch-syntropy-loop",
+        "autoresearch-registry-swarm",
+      ])
+        expect(LANGGRAPH_CATALOG[name]?.principal, name).toBe("node-ai");
+    });
+
     it("keeps LevelUp's own graphs beside the published cogni and work-prioritizer", () => {
       const names = Object.keys(LANGGRAPH_CATALOG);
       expect(names).toEqual(

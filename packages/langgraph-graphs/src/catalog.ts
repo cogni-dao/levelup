@@ -72,6 +72,12 @@ import { createNodeCatalog } from "@cogni/shared-langgraph-graphs/inproc";
 const READ_ONLY_NOTE =
   "READ-ONLY ON THIS NODE: triage writes are off, so core__work_item_update and core__work_item_artifact_record are not available. Do not try to change any item. Read as above, then report in your final answer the routes, scores and cancels you would make, one line per item, with the reason for each. Reporting them satisfies the run; ignore the instruction to write.";
 
+/**
+ * Graphs that carry `requires` tools (knowledge write, EDO, schedule manage, work-item transition) act as the node's own AI: the package guard
+ * opens a scoped tool only for a seeded principal that holds a live role row, which a node admin turns On at `/admin/ai-access`.
+ */
+const NODE_AI_PRINCIPAL = "node-ai";
+
 const createAutoresearchCatalogEntry = (
   displayName: string,
   description: string,
@@ -80,6 +86,7 @@ const createAutoresearchCatalogEntry = (
   displayName,
   description,
   toolIds: AUTORESEARCH_TOOL_IDS as readonly string[],
+  principal: NODE_AI_PRINCIPAL,
   graphFactory: createAutoresearchGraph,
   systemPrompt,
 });
@@ -120,6 +127,7 @@ const LEVELUP_GRAPHS: Readonly<Record<string, CatalogEntry>> = {
   [BRAIN_GRAPH_NAME]: {
     displayName: "Brain",
     description: "Code-aware assistant with repository search and file access",
+    principal: NODE_AI_PRINCIPAL,
     toolIds: BRAIN_TOOL_IDS,
     graphFactory: createBrainGraph,
   },
@@ -202,6 +210,7 @@ const LEVELUP_GRAPHS: Readonly<Record<string, CatalogEntry>> = {
     displayName: "Operating Review",
     description:
       "Periodic review — triages backlog, flags risks, produces structured briefs",
+    principal: NODE_AI_PRINCIPAL,
     toolIds: OPERATING_REVIEW_TOOL_IDS as readonly string[],
     graphFactory: createOperatorGraph,
     systemPrompt: OPERATING_REVIEW_PROMPT,
@@ -285,6 +294,6 @@ export type LangGraphGraphId =
   (typeof LANGGRAPH_GRAPH_IDS)[keyof typeof LANGGRAPH_GRAPH_IDS];
 
 /**
- * Default graph ID.
+ * Default graph ID. Stays `poet` until a candidate chat on `langgraph:cogni` passes (task.0238); the flip is a separate change.
  */
-export const DEFAULT_LANGGRAPH_GRAPH_ID = LANGGRAPH_GRAPH_IDS.cogni;
+export const DEFAULT_LANGGRAPH_GRAPH_ID = LANGGRAPH_GRAPH_IDS.poet;

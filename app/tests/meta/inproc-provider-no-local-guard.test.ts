@@ -16,6 +16,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { LANGGRAPH_CATALOG } from "@cogni/langgraph-graphs";
 import { describe, expect, it } from "vitest";
 
 const SRC = join(process.cwd(), "src");
@@ -74,5 +75,10 @@ describe("the in-process provider has no local guard code", () => {
       expect(text, file).not.toContain("NODE_AI_OPERATOR_KEY");
       expect(text, file).not.toContain("@cogni/sandbox");
     }
+  });
+
+  it("the catalog never offers core__sandbox_shell to any graph", () => {
+    for (const [name, entry] of Object.entries(LANGGRAPH_CATALOG))
+      expect(entry.toolIds, name).not.toContain("core__sandbox_shell");
   });
 });
