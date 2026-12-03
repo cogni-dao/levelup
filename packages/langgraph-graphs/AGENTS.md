@@ -41,16 +41,11 @@ LangGraph graph definitions and runtime utilities for agentic AI execution. Cont
 
 - **Exports (subpaths):**
   - `@cogni/langgraph-graphs` — Barrel re-export of common types plus:
-    - `LANGGRAPH_CATALOG` — Graph catalog with registered graphs and metadata
+    - `LANGGRAPH_CATALOG` — LevelUp's one composed catalog: the published `cogni` and `work-prioritizer` graphs plus LevelUp's own graphs, composed through `createNodeCatalog`
     - `McpToolSource` — ToolSourcePort implementation for MCP-discovered tools
     - `loadMcpTools()`, `parseMcpConfigFromEnv()` — MCP client connection + config parsing
     - `McpHttpServerConfig`, `McpSseServerConfig`, `McpStdioServerConfig` — Transport config types
-  - `@cogni/langgraph-graphs/inproc` — InProc execution runner:
-    - `createInProcGraphRunner()` — Generic InProc graph runner factory
-    - `InProcRunnerOptions`, `InProcGraphRequest`, `GraphResult` (includes optional `structuredOutput`) — Runner types
-    - `CompletionFn`, `CompletionResult` — Injected completion function types
-    - `CreateGraphFn`, `CreateGraphOptions` — Graph factory types
-    - `ToolExecFn`, `ToolExecResult` — Tool execution types
+  - In-process provider, runner and their ports (`createLangGraphInProcProvider`, `createInProcGraphRunner`, `createNodeCatalog`, `requiresInProcess`, `resolveNodeSourceContext`, `AgentAuthorityPort`, `CompletionUnitPort`, ...) — re-exported from the published `@cogni/shared-langgraph-graphs/inproc` (langgraph-graphs 0.14.0). This package carries no copy of them.
   - `@cogni/langgraph-graphs/runtime` — LangChain utilities (split: `core/` generic, `cogni/` ALS-based):
     - **Core (no ALS):** `makeLangChainTool()`, `toLangChainToolsCaptured()`, `toBaseMessage()`, `fromBaseMessage()`, `AsyncQueue`, `makeServerGraph()`
     - **Cogni (uses ALS):** `CogniCompletionAdapter` (with `withStructuredOutput()` for Zod/JSON Schema response parsing), `runWithCogniExecContext()`, `getCogniExecContext()`, `hasCogniExecContext()`, `toLangChainToolsFromContext()`, `makeCogniGraph()`
@@ -68,7 +63,7 @@ LangGraph graph definitions and runtime utilities for agentic AI execution. Cont
     - `GraphInvokeOptions`, `CreateReactAgentGraphOptions` — Factory types
   - **Per-graph tools:** `src/graphs/*/tools.ts` exports `*_TOOL_IDS` constants (e.g., `BRAIN_TOOL_IDS`, `BrainToolId`)
 - **Env/Config keys:** none (all deps injected)
-- **Files considered API:** `index.ts`, `inproc/index.ts`, `runtime/index.ts`, `graphs/index.ts`, `langgraph.json`
+- **Files considered API:** `index.ts`, `runtime/index.ts`, `graphs/index.ts`, `langgraph.json`
 - **Server entrypoints:** `src/graphs/*/server.ts` — LangGraph dev server (uses `makeServerGraph`)
 - **Cogni entrypoints:** `src/graphs/*/cogni-exec.ts` — Cogni executor (uses `makeCogniGraph`)
 

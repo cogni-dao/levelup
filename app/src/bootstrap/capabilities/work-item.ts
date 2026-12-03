@@ -18,11 +18,11 @@
  * @internal
  */
 
+import type { WorkItemTransitionResult } from "@cogni/ai-tools";
 import type {
   WorkItemCapability,
   WorkItemInfo,
   WorkItemQueryParams,
-  WorkItemTransitionResult,
 } from "@cogni/shared-ai-tools";
 import type {
   ActorKind,
@@ -70,11 +70,23 @@ export interface WorkItemCapabilityDeps {
 }
 
 /**
+ * The published capability (query, read, patch) plus LevelUp's status transition, which the published ai-tools no longer carries
+ * (0.16.0 replaced `core__work_item_transition` with `core__work_item_update`). LevelUp's own operator graphs keep their local transition tool.
+ */
+export type LevelupWorkItemCapability = WorkItemCapability & {
+  transitionStatus(input: {
+    id: string;
+    toStatus: string;
+    reason?: string;
+  }): Promise<WorkItemTransitionResult>;
+};
+
+/**
  * Create a WorkItemCapability backed by hexagonal ports.
  */
 export function createWorkItemCapability(
   deps: WorkItemCapabilityDeps
-): WorkItemCapability {
+): LevelupWorkItemCapability {
   const { workItemQuery, workItemCommand } = deps;
 
   function list(params: WorkItemQueryParams) {
@@ -121,7 +133,7 @@ export function createWorkItemCapability(
      * item with each move's readings, verdict and metric → KPI → goal chain, and with `includeLinks`
      * the first page of citation links.
      */
-    async read(id, options): Promise<WorkItemInfo | null> {
+    async read(id, options) {
       const result = await list({ ids: [id], limit: 1 });
       const item = result.items
         .map(toWorkItemInfo)

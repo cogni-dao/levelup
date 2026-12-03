@@ -35,6 +35,7 @@ import {
   createVcsListPrsImplementation,
   createVcsMergePrImplementation,
   createWebSearchImplementation,
+  createWorkItemTransitionImplementation,
   EDO_DECIDE_NAME,
   EDO_HYPOTHESIZE_NAME,
   EDO_RECORD_OUTCOME_NAME,
@@ -73,12 +74,12 @@ import {
   createKnowledgeWriteImplementation,
   createWorkItemQueryImplementation,
   createWorkItemReadImplementation,
-  createWorkItemTransitionImplementation,
   GOAL_LIST_NAME,
   getCurrentTimeImplementation,
   WORK_ITEM_READ_NAME,
-  type WorkItemCapability,
 } from "@cogni/shared-ai-tools";
+
+import type { LevelupWorkItemCapability } from "@/bootstrap/capabilities/work-item";
 
 /**
  * Dependencies required to create tool bindings.
@@ -93,7 +94,7 @@ export interface ToolBindingDeps {
   readonly repoCapability: RepoCapability;
   readonly scheduleCapability: ScheduleCapability;
   readonly vcsCapability: VcsCapability;
-  readonly workItemCapability: WorkItemCapability;
+  readonly workItemCapability: LevelupWorkItemCapability;
 }
 
 /**
@@ -215,8 +216,11 @@ export function createToolBindings(deps: ToolBindingDeps): ToolBindings {
       nodePublicOrigin: deps.nodePublicOrigin,
     }) as AnyToolImplementation,
 
+    // LevelUp's local transition tool; the published ai-tools carry `core__work_item_update` instead.
     [WORK_ITEM_TRANSITION_NAME]: createWorkItemTransitionImplementation({
-      workItemCapability: deps.workItemCapability,
+      workItemCapability: deps.workItemCapability as unknown as Parameters<
+        typeof createWorkItemTransitionImplementation
+      >[0]["workItemCapability"],
     }) as AnyToolImplementation,
   };
 }
