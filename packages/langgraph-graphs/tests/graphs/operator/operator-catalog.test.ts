@@ -26,7 +26,7 @@ import {
   VCS_GET_CI_STATUS_NAME,
   VCS_LIST_PRS_NAME,
   WEB_SEARCH_NAME,
-} from "@cogni/ai-tools";
+} from "@cogni/levelup-ai-tools";
 import { describe, expect, it } from "vitest";
 import { LANGGRAPH_CATALOG, LANGGRAPH_GRAPH_IDS } from "../../../src/catalog";
 import { createAutoresearchGraph } from "../../../src/graphs/autoresearch/graph";

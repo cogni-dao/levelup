@@ -3,461 +3,111 @@
 
 /**
  * Module: `@adapters/server/ai/langgraph/inproc.provider`
- * Purpose: LangGraph in-process graph provider for Next.js runtime.
- * Scope: Routes graph execution to package runner. Does NOT import @langchain/* directly — all LangChain in package.
+ * Purpose: LevelUp's adapter over the shared in-process LangGraph provider (`@cogni-dao/langgraph-graphs/inproc`, through `@cogni/langgraph-graphs`).
+ * Scope: Binds LevelUp's ports (billed completion adapter, execution scope, logger, trace id, model allow-list) to the package provider. Holds no guard,
+ *   audience, denial or catalog logic. LevelUp passes no coding policy, so the sandbox shell is never offered to a run.
  * Invariants:
- *   - NO_LANGCHAIN_IN_SRC: No @langchain imports; delegates to package runner
+ *   - NO_LOCAL_PROVIDER_LOGIC: the tool guard, principal lock, terminal denial, MCP resolution and run runner live in the package; this file only wires
  *   - GRAPH_ID_NAMESPACED: graphId format is "langgraph:${graphName}"
- *   - CATALOG_SINGLE_SOURCE_OF_TRUTH: Uses catalog from @cogni/langgraph-graphs
- *   - NODE_BUNDLE_IS_CANONICAL: Resolves BoundTool from injected node bundle (CORE_TOOL_BUNDLE [+ POLY_TOOL_BUNDLE for poly]); never iterates the global TOOL_CATALOG (which is per-package and can drift behind per-node bundles).
- *   - DENY_BY_DEFAULT: Tool policy explicitly provided per graph
- *   - MCP_VIA_ASYNC_SOURCE: MCP tools resolved via async getMcpToolSource() function (shared cache with reconnect-on-error)
- * Side-effects: IO (executes graphs via package runner, MCP tool resolution via HTTP)
- * Notes: Discovery is in LangGraphInProcAgentCatalogProvider, not here.
- * Links: https://node-template.cognidao.org/knowledge/graph-execution-invariants
+ *   - NO_LANGCHAIN_IN_SRC: no @langchain imports
+ *   - NO_CODING_POLICY: no `coding` dependency is given to the package provider, so `core__sandbox_shell` can never open
+ * Side-effects: none at import
+ * Links: https://node-template.cognidao.org/knowledge/inproc-provider-package-design
  * @internal
  */
 
-import type { AiEvent, BoundToolRuntime, ToolSourcePort } from "@cogni/ai-core";
+import type { ToolSourcePort } from "@cogni/ai-core";
+import type { CatalogBoundTool } from "@cogni/shared-ai-tools";
 import {
-  createStaticToolSourceFromRecord,
-  createToolAllowlistPolicy,
-  createToolRunner,
-} from "@cogni/ai-core";
-import type { CatalogBoundTool } from "@cogni/ai-tools";
-import type { CatalogBoundTool as SharedCatalogBoundTool } from "@cogni/shared-ai-tools";
-import {
-  type CompletionFn,
-  type CreateGraphFn,
-  type GraphResult,
-  type InProcGraphRequest,
+  type AgentAuthorityPort,
+  type CompletionUnitPort,
+  createLangGraphInProcProvider,
   LANGGRAPH_CATALOG,
-  type ToolExecFn,
+  type LangGraphCatalog,
+  type Persistence,
+  type ProviderLogger,
+  type RunScopePort,
+  type SourceContext,
 } from "@cogni/langgraph-graphs";
-import { createInProcGraphRunner } from "@cogni/node-template-graphs";
 import { trace } from "@opentelemetry/api";
-import type { Logger } from "pino";
-import { getExecutionScope } from "@/adapters/server/ai/execution-scope";
+import {
+  getExecutionScope,
+  runInScope,
+} from "@/adapters/server/ai/execution-scope";
 import type {
-  AiExecutionErrorCode,
-  CompletionFinalResult,
   ExecutionContext,
   GraphExecutorPort,
-  GraphFinal,
   GraphRunRequest,
   GraphRunResult,
   LlmToolDefinition,
-  Message,
 } from "@/ports";
-import { EVENT_NAMES, makeLogger } from "@/shared/observability";
+import { isModelAllowed } from "@/shared/ai/model-catalog.server";
+import { makeLogger } from "@/shared/observability";
 
-import type { CompletionUnitParams } from "../inproc-completion-unit.adapter";
-
-import type { LangGraphCatalog } from "./catalog";
-
-/**
- * Provider ID for LangGraph in-process execution.
- */
 export const LANGGRAPH_PROVIDER_ID = "langgraph" as const;
 
-/**
- * Adapter interface for executing completion units.
- * Matches InProcCompletionUnitAdapter.executeCompletionUnit signature.
- */
-export interface CompletionUnitAdapter {
-  executeCompletionUnit(params: CompletionUnitParams): {
-    stream: AsyncIterable<AiEvent>;
-    final: Promise<CompletionFinalResult>;
-  };
+/** LevelUp's billed completion adapter (`InProcCompletionUnitAdapter`), seen as the package port. */
+export type CompletionUnitAdapter = CompletionUnitPort<LlmToolDefinition>;
+
+/** What LevelUp injects. Everything the provider needs from LevelUp arrives here. */
+export interface LevelupProviderWiring {
+  readonly completion: CompletionUnitAdapter;
+  readonly tools: ToolSourcePort;
+  readonly toolBundle: readonly CatalogBoundTool[];
+  readonly mcpTools?: () => Promise<ToolSourcePort | null>;
+  readonly authority?: AgentAuthorityPort;
+  readonly sourceContext?: (required: boolean) => Promise<SourceContext>;
+  readonly persistence?: () => Promise<Persistence>;
+  /** LevelUp's composed catalog (`LANGGRAPH_CATALOG`). A test passes its own. */
+  readonly catalog?: LangGraphCatalog;
+  readonly log?: ProviderLogger;
 }
 
-/**
- * Catalog entry shape (matches LangGraphCatalogEntry<CreateGraphFn>).
- * Per NODE_BUNDLE_IS_CANONICAL: tools referenced by ID, resolved from the injected node bundle.
- */
-interface ProviderCatalogEntry {
-  readonly displayName: string;
-  readonly description: string;
-  readonly toolIds: readonly string[];
-  readonly mcpServerIds?: readonly string[];
-  readonly graphFactory: CreateGraphFn;
-  readonly systemPrompt?: string;
-}
+/** LevelUp's run scope (`ExecutionScope`) seen as the package's `RunScopePort`. The launcher sets `actorUserId`; that caller is the run's subject. */
+const levelupRunScope: RunScopePort = {
+  current() {
+    const scope = getExecutionScope();
+    return {
+      subjectUserId: scope.subjectUserId ?? scope.actorUserId,
+      accountId: scope.billing.billingAccountId,
+      abortSignal: scope.abortSignal,
+      runAs: (identity, fn) =>
+        runInScope(
+          {
+            ...scope,
+            ...(identity.principalId
+              ? { principalId: identity.principalId }
+              : {}),
+            ...(identity.subjectUserId
+              ? { subjectUserId: identity.subjectUserId }
+              : {}),
+          },
+          fn
+        ),
+    };
+  },
+};
 
-/**
- * LangGraph in-process provider.
- *
- * Routes graph execution to package runner (createInProcGraphRunner).
- * All LangChain logic is in the package — this provider is LangChain-free.
- *
- * Per GRAPH_LLM_VIA_COMPLETION: all LLM calls go through adapter.executeCompletionUnit
- * for billing/telemetry centralization.
- *
- * Note: Discovery (listAgents) is in LangGraphInProcAgentCatalogProvider.
- */
 export class LangGraphInProcProvider implements GraphExecutorPort {
   readonly providerId = LANGGRAPH_PROVIDER_ID;
-  private readonly log: Logger;
-  private readonly catalog: LangGraphCatalog<CreateGraphFn>;
-  private readonly boundToolMap: ReadonlyMap<string, CatalogBoundTool | SharedCatalogBoundTool
-  >;
 
-  constructor(
-    private readonly adapter: CompletionUnitAdapter,
-    private readonly toolSource: ToolSourcePort,
-    private readonly getMcpToolSource: () => Promise<ToolSourcePort | null> = () =>
-      Promise.resolve(null),
-    nodeBundle: readonly (CatalogBoundTool | SharedCatalogBoundTool)[] = [],
-    catalog: LangGraphCatalog<CreateGraphFn> = LANGGRAPH_CATALOG as LangGraphCatalog<CreateGraphFn>
-  ) {
-    this.log = makeLogger({ component: "LangGraphInProcProvider" });
-    this.boundToolMap = new Map(nodeBundle.map((bt) => [bt.contract.name, bt]));
-
-    // Use catalog from package (single source of truth)
-    this.catalog = catalog;
-
-    this.log.debug(
-      {
-        graphCount: Object.keys(this.catalog).length,
-        graphs: Object.keys(this.catalog),
-      },
-      "LangGraphInProcProvider initialized"
-    );
-  }
+  constructor(private readonly wiring: LevelupProviderWiring) {}
 
   runGraph(req: GraphRunRequest, ctx?: ExecutionContext): GraphRunResult {
-    const { runId, messages, modelRef, graphId } = req;
-    const model = modelRef.modelId;
-    const scope = getExecutionScope();
-    const requestId = ctx?.requestId ?? req.runId;
-
-    // Extract graph name from graphId (e.g., "langgraph:poet" → "poet")
-    const graphName = this.extractGraphName(graphId);
-    if (!graphName) {
-      this.log.error({ runId, graphId }, "Invalid graphId format");
-      // Client error: malformed graphId
-      return this.createErrorResult(runId, requestId, "invalid_request");
-    }
-
-    const entry = this.catalog[graphName] as ProviderCatalogEntry | undefined;
-    if (!entry) {
-      this.log.error({ runId, graphName }, "Graph not found in catalog");
-      // Client error: graph doesn't exist
-      return this.createErrorResult(runId, requestId, "not_found");
-    }
-
-    this.log.debug(
-      { runId, graphName, model, messageCount: messages.length },
-      "LangGraphInProcProvider.runGraph routing to package runner"
-    );
-
-    // Create completion function wrapping adapter
-    const completionFn = this.createCompletionFn(req);
-
-    // P0 Contract: undefined => catalog default, [] => deny-all, [...] => exact
-    const catalogToolIds = entry.toolIds;
-    const toolIds: readonly string[] = req.toolIds ?? catalogToolIds;
-    if (req.toolIds === undefined) {
-      this.log.debug(
-        { runId, graphName, catalogToolIds },
-        "toolIds undefined; using catalog default per P0 contract"
-      );
-    }
-
-    // Resolve BoundToolRuntime from injected toolSource (per TOOL_SOURCE_RETURNS_BOUND_TOOL)
-    // Per CAPABILITY_INJECTION: toolSource contains real implementations with I/O
-    const runtimeTools: Record<string, BoundToolRuntime> = {};
-    for (const toolId of catalogToolIds) {
-      const runtime = this.toolSource.getBoundTool(toolId);
-      if (runtime) {
-        runtimeTools[toolId] = runtime;
-      } else {
-        this.log.error(
-          { runId, graphName, toolId },
-          "Tool not found in toolSource; graph misconfigured"
-        );
-      }
-    }
-
-    // Resolve MCP tools if this graph declares mcpServerIds.
-    // getMcpToolSource() is async (shared cache with reconnect-on-error),
-    // so we wrap the graph execution in a promise and stream from it.
-    const mcpServerIds = entry.mcpServerIds ?? [];
-
-    // Async helper: resolve MCP tools then execute graph
-    const resolveMcpAndExecute = async (): Promise<{
-      stream: AsyncIterable<AiEvent>;
-      final: Promise<GraphResult>;
-    }> => {
-      const mcpToolIds: string[] = [];
-      if (mcpServerIds.length > 0) {
-        const mcpToolSource = await this.getMcpToolSource();
-        if (mcpToolSource) {
-          for (const serverId of mcpServerIds) {
-            for (const spec of mcpToolSource.listToolSpecs()) {
-              if (spec.name.startsWith(`${serverId}__`)) {
-                const runtime = mcpToolSource.getBoundTool(spec.name);
-                if (runtime) {
-                  runtimeTools[spec.name] = runtime;
-                  mcpToolIds.push(spec.name);
-                }
-              }
-            }
-          }
-          if (mcpToolIds.length > 0) {
-            this.log.debug(
-              {
-                runId,
-                graphName,
-                mcpServerIds,
-                mcpToolCount: mcpToolIds.length,
-              },
-              "Resolved MCP tools for graph"
-            );
-          }
-        }
-      }
-
-      // Combined tool IDs for allowlist: native catalog tools + MCP tools
-      const allToolIds = [...toolIds, ...mcpToolIds];
-
-      // Get catalog tools for contract extraction from the injected node bundle
-      // (per NODE_BUNDLE_IS_CANONICAL — TOOL_CATALOG only has core tools post-bug.0319 ckpt 2)
-      const catalogTools = catalogToolIds
-        .map((id) => this.boundToolMap.get(id))
-        .filter((bt): bt is NonNullable<typeof bt> => bt !== undefined);
-
-      // Create tool execution function factory
-      // Policy allowlist includes both native and MCP tool IDs
-      const createToolExecFn = (emit: (e: AiEvent) => void): ToolExecFn => {
-        const policy = createToolAllowlistPolicy(allToolIds);
-        const source = createStaticToolSourceFromRecord(runtimeTools);
-        const toolRunner = createToolRunner(source, emit, {
-          policy,
-          ctx: { runId },
-        });
-
-        return async (name, args, toolCallId) => {
-          const result =
-            toolCallId !== undefined
-              ? await toolRunner.exec(name, args, {
-                  modelToolCallId: toolCallId,
-                })
-              : await toolRunner.exec(name, args);
-          if (!result.ok) {
-            this.log.warn(
-              {
-                event: EVENT_NAMES.AI_TOOL_CALL_ERROR,
-                runId,
-                graphName,
-                tool: name,
-                errorCode: result.errorCode,
-                safeMessage: result.safeMessage.slice(0, 300),
-              },
-              "tool call failed"
-            );
-          }
-          return result;
-        };
-      };
-
-      const toolContracts = catalogTools.map((bt) => bt.contract);
-
-      const mcpToolSpecs = mcpToolIds
-        .map((id) => runtimeTools[id]?.spec)
-        .filter((s): s is NonNullable<typeof s> => s !== undefined);
-
-      const traceId =
-        trace.getActiveSpan()?.spanContext().traceId ??
-        "00000000000000000000000000000000";
-      const runnerRequest: InProcGraphRequest = {
-        runId,
-        messages: messages as InProcGraphRequest["messages"],
-        ...(scope.abortSignal !== undefined && {
-          abortSignal: scope.abortSignal,
-        }),
-        ...(traceId !== undefined && { traceId }),
-        ...(requestId !== undefined && { ingressRequestId: requestId }),
-        configurable: { model, toolIds },
-      };
-
-      return createInProcGraphRunner({
-        createGraph: entry.graphFactory,
-        completionFn,
-        createToolExecFn,
-        // LangChain supports local Zod 3 and published Zod 4 schemas. Keep both
-        // originals intact; the public wrapper types describe its canonical major.
-        toolContracts: toolContracts as Parameters<
-          typeof createInProcGraphRunner
-        >[0]["toolContracts"],
-        ...(mcpToolSpecs.length > 0 && { mcpToolSpecs }),
-        request: runnerRequest,
-        ...(req.responseFormat !== undefined && {
-          responseFormat: req.responseFormat,
-        }),
-        ...(entry.systemPrompt !== undefined && {
-          systemPrompt: entry.systemPrompt,
-        }),
-      });
-    };
-
-    // Execute: resolve MCP (if needed) then run graph.
-    // Returns {stream, final} synchronously per GraphRunResult contract;
-    // the inner async generator awaits the promise.
-    const innerResult = resolveMcpAndExecute();
-
-    const stream = (async function* () {
-      let inner: Awaited<ReturnType<typeof resolveMcpAndExecute>>;
-      try {
-        inner = await innerResult;
-      } catch {
-        yield {
-          type: "error" as const,
-          error: "internal" as AiExecutionErrorCode,
-        };
-        yield { type: "done" as const };
-        return;
-      }
-      yield* inner.stream;
-    })();
-
-    const final = innerResult.then(
-      (r) => this.mapToGraphFinal(r.final, runId, requestId, graphName),
-      () =>
-        ({
-          ok: false as const,
-          runId,
-          requestId,
-          error: "internal",
-        }) as const
-    );
-
-    // mapToGraphFinal returns Promise<GraphFinal>, so final is Promise<Promise<GraphFinal> | GraphFinal>
-    // Flatten with .then()
-    const flatFinal = final.then((f) => f);
-
-    return { stream, final: flatFinal };
-  }
-
-  /**
-   * Extract graph name from namespaced graphId.
-   * Per GRAPH_ID_NAMESPACED: "langgraph:poet" → "poet"
-   */
-  private extractGraphName(graphId: string): string | undefined {
-    const prefix = `${this.providerId}:`;
-    if (graphId.startsWith(prefix)) {
-      return graphId.slice(prefix.length);
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Create completion function wrapping adapter.executeCompletionUnit.
-   */
-  private createCompletionFn(
-    req: GraphRunRequest
-  ): CompletionFn<LlmToolDefinition> {
-    const { runId, graphId } = req;
-    const attempt = 0; // P0_ATTEMPT_FREEZE
-
-    return (params: {
-      messages: Message[];
-      model: string;
-      tools?: readonly LlmToolDefinition[];
-      abortSignal?: AbortSignal;
-    }) => {
-      const result = this.adapter.executeCompletionUnit({
-        messages: params.messages as GraphRunRequest["messages"],
-        model: params.model,
-        runContext: { runId, attempt, graphId },
-        ...(params.abortSignal && { abortSignal: params.abortSignal }),
-        ...(params.tools?.length && { tools: [...params.tools] }),
-      });
-
-      return {
-        stream: result.stream,
-        final: result.final.then((r) => {
-          if (!r.ok) return { ok: false as const, error: r.error };
-          return {
-            ok: true as const,
-            content: r.content ?? "",
-            ...(r.toolCalls && { toolCalls: r.toolCalls }),
-            ...(r.usage && { usage: r.usage }),
-            ...(r.finishReason && { finishReason: r.finishReason }),
-          };
-        }),
-      };
-    };
-  }
-
-  /**
-   * Map package GraphResult to port GraphFinal.
-   * GraphResult.error is now AiExecutionErrorCode - direct passthrough.
-   * Logs errors at adapter boundary for debugging.
-   */
-  private async mapToGraphFinal(
-    final: Promise<GraphResult>,
-    runId: string,
-    requestId: string,
-    graphName: string
-  ): Promise<GraphFinal> {
-    const result = await final;
-
-    if (!result.ok) {
-      // Log error at adapter boundary (per OBSERVABILITY.md: adapter ERROR log)
-      this.log.error(
-        {
-          runId,
-          reqId: requestId,
-          graphName,
-          errorCode: result.error ?? "internal",
-          errorMessage: result.errorMessage,
-          event: EVENT_NAMES.ADAPTER_LANGGRAPH_INPROC_ERROR,
-        },
-        EVENT_NAMES.ADAPTER_LANGGRAPH_INPROC_ERROR
-      );
-
-      // Direct passthrough - GraphResult.error is already AiExecutionErrorCode
-      return { ok: false, runId, requestId, error: result.error ?? "internal" };
-    }
-
-    // Conditional spreads for exactOptionalPropertyTypes
-    return {
-      ok: true,
-      runId,
-      requestId,
-      finishReason: "stop",
-      ...(result.usage !== undefined && { usage: result.usage }),
-      ...(result.content !== undefined && { content: result.content }),
-      ...(result.structuredOutput !== undefined && {
-        structuredOutput: result.structuredOutput,
-      }),
-    };
-  }
-
-  /**
-   * Create error result for invalid requests.
-   * Per ERROR_NORMALIZATION: details logged, stream gets code only.
-   */
-  private createErrorResult(
-    runId: string,
-    requestId: string,
-    code: AiExecutionErrorCode = "internal"
-  ): GraphRunResult {
-    const errorStream = (async function* () {
-      yield { type: "error" as const, error: code };
-      yield { type: "done" as const };
-    })();
-
-    return {
-      stream: errorStream,
-      final: Promise.resolve({
-        ok: false as const,
-        runId,
-        requestId,
-        error: code,
-      }),
-    };
+    const w = this.wiring;
+    return createLangGraphInProcProvider<LlmToolDefinition>({
+      catalog: w.catalog ?? LANGGRAPH_CATALOG,
+      completion: w.completion,
+      tools: w.tools,
+      toolBundle: w.toolBundle,
+      scope: levelupRunScope,
+      log: w.log ?? makeLogger({ component: "LangGraphInProcProvider" }),
+      isChildModelAllowed: isModelAllowed,
+      traceId: () => trace.getActiveSpan()?.spanContext().traceId,
+      ...(w.mcpTools && { mcpTools: w.mcpTools }),
+      ...(w.sourceContext && { sourceContext: w.sourceContext }),
+      ...(w.persistence && { persistence: w.persistence }),
+      ...(w.authority && { authority: w.authority }),
+    }).runGraph(req, ctx);
   }
 }

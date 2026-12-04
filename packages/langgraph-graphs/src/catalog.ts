@@ -3,12 +3,12 @@
 
 /**
  * Module: `@cogni/langgraph-graphs/catalog`
- * Purpose: Single source of truth for LangGraph graph definitions.
- * Scope: Exports LANGGRAPH_CATALOG with all available graphs. Does NOT import from src/.
+ * Purpose: LevelUp's one composed graph catalog: the published node catalog plus LevelUp's own graphs, with one omission.
+ * Scope: Composition only, through `createNodeCatalog` (`@cogni-dao/langgraph-graphs/inproc`). Does NOT import from src/.
  * Invariants:
- *   - CATALOG_SINGLE_SOURCE_OF_TRUTH: Graph definitions live here, not in bootstrap
+ *   - CATALOG_SINGLE_SOURCE_OF_TRUTH: every consumer (the provider, discovery, the access table, the dev routing) reads this one composed catalog
+ *   - EXPLICIT_COMPOSITION: `add`, `narrow` and `omit` are the only ways LevelUp changes the published catalog; no spread decides which entry wins
  *   - PACKAGES_NO_SRC_IMPORTS: No imports from src/**
- *   - Adding a graph = add entry here, not touch bootstrap
  * Side-effects: none
  * Links: https://node-template.cognidao.org/knowledge/graph-execution-invariants
  * @public
@@ -62,25 +62,21 @@ import {
   RESEARCH_GRAPH_NAME,
 } from "./graphs/research/graph";
 import { RESEARCH_TOOL_IDS } from "./graphs/research/tools";
-import type { CreateGraphFn } from "./inproc/types";
+import {
+  type CatalogEntry,
+  LANGGRAPH_CATALOG as SHARED_CATALOG,
+} from "@cogni/shared-langgraph-graphs";
+import { createNodeCatalog } from "@cogni/shared-langgraph-graphs/inproc";
+
+/** LevelUp's work-prioritizer reads and reports; it writes nothing (no update, no artifact record). */
+const READ_ONLY_NOTE =
+  "READ-ONLY ON THIS NODE: triage writes are off, so core__work_item_update and core__work_item_artifact_record are not available. Do not try to change any item. Read as above, then report in your final answer the routes, scores and cancels you would make, one line per item, with the reason for each. Reporting them satisfies the run; ignore the instruction to write.";
 
 /**
- * Catalog entry shape.
- *
- * Per TOOL_CATALOG_IS_CANONICAL: graphs reference tools by ID, not by BoundTool.
- * Providers resolve tools from TOOL_CATALOG using these IDs.
+ * Graphs that carry `requires` tools (knowledge write, EDO, schedule manage, work-item transition) act as the node's own AI: the package guard
+ * opens a scoped tool only for a seeded principal that holds a live role row, which a node admin turns On at `/admin/ai-access`.
  */
-interface CatalogEntry {
-  readonly displayName: string;
-  readonly description: string;
-  /** Native tool IDs this graph may use. Providers resolve from TOOL_CATALOG. */
-  readonly toolIds: readonly string[];
-  /** MCP server names whose tools this graph may use. Empty = no MCP tools. */
-  readonly mcpServerIds?: readonly string[];
-  readonly graphFactory: CreateGraphFn;
-  /** Optional system prompt for operator graphs (catalog-driven, not hardcoded). */
-  readonly systemPrompt?: string;
-}
+const NODE_AI_PRINCIPAL = "node-ai";
 
 const createAutoresearchCatalogEntry = (
   displayName: string,
@@ -90,6 +86,7 @@ const createAutoresearchCatalogEntry = (
   displayName,
   description,
   toolIds: AUTORESEARCH_TOOL_IDS as readonly string[],
+  principal: NODE_AI_PRINCIPAL,
   graphFactory: createAutoresearchGraph,
   systemPrompt,
 });
@@ -104,7 +101,7 @@ const createAutoresearchCatalogEntry = (
  *
  * Per CATALOG_SINGLE_SOURCE_OF_TRUTH: graphs are defined here, not in bootstrap.
  */
-export const LANGGRAPH_CATALOG: Readonly<Record<string, CatalogEntry>> = {
+const LEVELUP_GRAPHS: Readonly<Record<string, CatalogEntry>> = {
   [AUTORESEARCH_SINGLE_LANE_GRAPH_NAME]: createAutoresearchCatalogEntry(
     "Autoresearch Single Lane",
     "Karpathy-style single-lane experiment loop with Thinker, Flasher, Eval, and Judge",
@@ -130,6 +127,7 @@ export const LANGGRAPH_CATALOG: Readonly<Record<string, CatalogEntry>> = {
   [BRAIN_GRAPH_NAME]: {
     displayName: "Brain",
     description: "Code-aware assistant with repository search and file access",
+    principal: NODE_AI_PRINCIPAL,
     toolIds: BRAIN_TOOL_IDS,
     graphFactory: createBrainGraph,
   },
@@ -212,6 +210,7 @@ export const LANGGRAPH_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     displayName: "Operating Review",
     description:
       "Periodic review — triages backlog, flags risks, produces structured briefs",
+    principal: NODE_AI_PRINCIPAL,
     toolIds: OPERATING_REVIEW_TOOL_IDS as readonly string[],
     graphFactory: createOperatorGraph,
     systemPrompt: OPERATING_REVIEW_PROMPT,
@@ -229,7 +228,33 @@ export const LANGGRAPH_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     graphFactory: createOperatorGraph,
     systemPrompt: GIT_REVIEWER_PROMPT,
   },
-} as const;
+};
+
+/**
+ * LangGraph catalog - single source of truth for graph definitions.
+ *
+ * - `cogni`: the published entry, narrowed to drop the sandbox shell and the account-credit read; `createNodeCatalog` rebuilds its prompt and guidance over the composed set.
+ * - `work-prioritizer`: narrowed to read-only (LevelUp does not bind the work-item write tools).
+ * - `work-closeout`: omitted. It holds `core__work_item_update`, a writer LevelUp does not run.
+ * - the rest: LevelUp's own graphs.
+ */
+export const LANGGRAPH_CATALOG = createNodeCatalog(SHARED_CATALOG, {
+  add: LEVELUP_GRAPHS,
+  narrow: {
+    // LevelUp offers its AI no shell and binds no account-credit read: both leave the published `cogni` tool list.
+    cogni: {
+      removeToolIds: ["core__sandbox_shell", "core__account_credits_read"],
+    },
+    "work-prioritizer": {
+      removeToolIds: [
+        "core__work_item_update",
+        "core__work_item_artifact_record",
+      ],
+      appendPrompt: READ_ONLY_NOTE,
+    },
+  },
+  omit: ["work-closeout"],
+});
 
 /**
  * Type helper for catalog entry lookup (short names).
@@ -246,6 +271,8 @@ export const LANGGRAPH_PROVIDER_ID = "langgraph" as const;
  * Per GRAPH_ID_NAMESPACED: format is ${providerId}:${graphName}
  */
 export const LANGGRAPH_GRAPH_IDS = {
+  cogni: `${LANGGRAPH_PROVIDER_ID}:cogni`,
+  "work-prioritizer": `${LANGGRAPH_PROVIDER_ID}:work-prioritizer`,
   "autoresearch-single-lane": `${LANGGRAPH_PROVIDER_ID}:${AUTORESEARCH_SINGLE_LANE_GRAPH_NAME}`,
   "autoresearch-syntropy-loop": `${LANGGRAPH_PROVIDER_ID}:${AUTORESEARCH_SYNTROPY_LOOP_GRAPH_NAME}`,
   "autoresearch-registry-swarm": `${LANGGRAPH_PROVIDER_ID}:${AUTORESEARCH_REGISTRY_SWARM_GRAPH_NAME}`,
@@ -267,6 +294,6 @@ export type LangGraphGraphId =
   (typeof LANGGRAPH_GRAPH_IDS)[keyof typeof LANGGRAPH_GRAPH_IDS];
 
 /**
- * Default graph ID.
+ * Default graph ID. Stays `poet` until a candidate chat on `langgraph:cogni` passes (task.0238); the flip is a separate change.
  */
 export const DEFAULT_LANGGRAPH_GRAPH_ID = LANGGRAPH_GRAPH_IDS.poet;

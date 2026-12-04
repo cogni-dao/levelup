@@ -18,7 +18,6 @@ export const tsupConfig = defineConfig({
     "src/index.ts",
     "src/runtime/index.ts",
     "src/graphs/index.ts",
-    "src/inproc/index.ts",
   ],
   format: ["esm"],
   dts: false, // tsc -b emits per-file declarations; tsup handles JS only
@@ -29,7 +28,7 @@ export const tsupConfig = defineConfig({
     "@langchain/core",
     "@langchain/langgraph",
     "@cogni/ai-core",
-    "@cogni/ai-tools",
+    "@cogni/levelup-ai-tools",
     "zod",
   ],
 });

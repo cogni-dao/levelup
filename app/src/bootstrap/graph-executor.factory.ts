@@ -21,8 +21,8 @@
  */
 
 import type { SourceSystem, ToolSourcePort } from "@cogni/ai-core";
+import type { CatalogBoundTool } from "@cogni/shared-ai-tools";
 import { LEVELUP_CORE_TOOL_BUNDLE } from "@/bootstrap/ai/evaluation-baseline";
-import { LANGGRAPH_CATALOG } from "@cogni/node-template-graphs";
 import type {
   ExecutionContext,
   GraphFinal,
@@ -39,9 +39,12 @@ import {
 } from "@cogni/graph-execution-host";
 import type { UserId } from "@cogni/ids";
 import {
+  LANGGRAPH_CATALOG,
   loadMcpTools,
   McpToolSource,
   parseMcpConfigFromEnv,
+  requiresInProcess,
+  resolveNodeSourceContext,
 } from "@cogni/langgraph-graphs";
 import { trace } from "@opentelemetry/api";
 import {
@@ -52,6 +55,7 @@ import {
   LangGraphInProcProvider,
 } from "@/adapters/server";
 import { runInScope } from "@/adapters/server/ai/execution-scope";
+import { createLangGraphDispatch } from "@/adapters/server/ai/langgraph/dispatch";
 import type {
   AiExecutionErrorCode,
   BillingContext,
@@ -61,6 +65,7 @@ import type {
   ModelProviderResolverPort,
   PreflightCreditCheckFn,
 } from "@/ports";
+import { getNodeMission } from "@/shared/config";
 import { serverEnv } from "@/shared/env";
 import { makeLogger } from "@/shared/observability";
 import {
@@ -68,6 +73,12 @@ import {
   getContainer,
   resolveAiAdapterDeps,
 } from "./container";
+
+/**
+ * LevelUp's tool contracts: the node's core bundle. The provider reads `requires`, `effect` and `secretArgs` from them.
+ * The bundle mixes published (Zod 4) and local (Zod 3) contracts; the provider reads only the fields both share.
+ */
+const TOOL_BUNDLE = [...LEVELUP_CORE_TOOL_BUNDLE] as unknown as readonly CatalogBoundTool[];
 
 /**
  * Factory for creating NamespaceGraphRouter with all configured providers.
@@ -94,14 +105,14 @@ export function createGraphExecutor(
 
   // Per MUTUAL_EXCLUSION: choose provider based on LANGGRAPH_DEV_URL env
   const devUrl = serverEnv().LANGGRAPH_DEV_URL;
-  const langGraphProvider = devUrl
-    ? createDevProvider(devUrl)
-    : createInProcProvider(deps, completionStreamFn);
+  const inproc = createInProcProvider(deps, completionStreamFn);
+  const dev = devUrl ? createDevProvider(devUrl) : undefined;
+  const langGraphProvider = createLangGraphDispatch(inproc, dev, TOOL_BUNDLE);
 
   // Build namespace → provider map
   const env = serverEnv();
   // Both LangGraphInProcProvider and LangGraphDevProvider expose providerId
-  const providerId = (langGraphProvider as LangGraphInProcProvider).providerId;
+  const providerId = langGraphProvider.providerId;
   const providers = new Map<string, GraphExecutorPort>([
     [providerId, langGraphProvider],
     ["sandbox", new LazySandboxGraphProvider(env.LITELLM_MASTER_KEY)],
@@ -530,13 +541,25 @@ function createInProcProvider(
   );
 
   const cache = getMcpCache();
-  return new LangGraphInProcProvider(
-    inprocAdapter,
-    container.toolSource,
-    () => cache.getSource(),
-    [...LEVELUP_CORE_TOOL_BUNDLE],
-    LANGGRAPH_CATALOG
-  );
+  return new LangGraphInProcProvider({
+    completion: inprocAdapter,
+    tools: container.toolSource,
+    toolBundle: TOOL_BUNDLE,
+    mcpTools: () => cache.getSource(),
+    authority: container.agentAuthority,
+    // No `coding` policy: LevelUp has no sandbox coding audience, so the shell is never offered.
+    sourceContext: async (required) => {
+      const env = serverEnv();
+      return resolveNodeSourceContext(
+        required,
+        container.nodeId,
+        env.APP_BASE_URL,
+        getNodeMission(),
+        env.APP_BUILD_SHA,
+        container.knowledgeStorePort
+      );
+    },
+  });
 }
 
 /**
@@ -545,7 +568,10 @@ function createInProcProvider(
  */
 function createDevProvider(apiUrl: string): LangGraphDevProvider {
   const client = createLangGraphDevClient({ apiUrl });
-  const availableGraphs = Object.keys(LANGGRAPH_CATALOG);
+  // The dev server runs only plain read-only graphs; anything the package routes in-process never reaches it.
+  const availableGraphs = Object.entries(LANGGRAPH_CATALOG)
+    .filter(([, entry]) => !requiresInProcess(entry, TOOL_BUNDLE))
+    .map(([name]) => name);
   return new LangGraphDevProvider(client, { availableGraphs });
 }
 

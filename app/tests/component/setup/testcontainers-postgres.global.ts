@@ -68,6 +68,9 @@ export async function setup() {
     ])
     .start();
 
+  // The agent-authority migration test creates its own isolated roles and databases through this admin URL.
+  process.env.TEST_POSTGRES_ADMIN_URL = c.getConnectionUri();
+
   const superuser = c.getUsername();
   const superpass = c.getPassword();
 

@@ -46,6 +46,12 @@ const GOVERNANCE_VIEWS = [
 		description: "Aggregated attribution shares across claimants.",
 		icon: PieChart,
 	},
+	{
+		href: "/admin/ai-access",
+		title: "AI access",
+		description: "Turn this node's AI permissions on or off.",
+		icon: Sparkles,
+	},
 ] as const;
 
 function shortWallet(address: string): string {

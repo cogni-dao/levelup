@@ -33,22 +33,34 @@ export {
   POET_GRAPH_NAME,
 } from "./graphs/index";
 
-// Re-export inproc runner (all LangChain logic contained in package)
-export { createInProcGraphRunner } from "./inproc/runner";
-
-// Re-export inproc types for provider to use
+// The in-process provider, runner and their ports are the published package's: one import path for the node, no copy.
 export type {
-  CompletionFn,
-  CompletionResult,
+  AgentAuthorityPort,
+  CodingCallerPolicy,
+  CompletionUnitFinal,
+  CompletionUnitParams,
+  CompletionUnitPort,
   CreateGraphFn,
   GraphResult,
   InProcGraphRequest,
   InProcRunnerOptions,
-  Message,
+  Persistence,
+  ProviderLogger,
+  RunScopePort,
+  SourceContext,
   ToolExecFn,
   ToolExecResult,
-} from "./inproc/types";
-
+} from "@cogni/shared-langgraph-graphs/inproc";
+export {
+  createInProcGraphRunner,
+  createLangGraphInProcProvider,
+  createNodeCatalog,
+  INPROC_EVENTS,
+  LANGGRAPH_INPROC_PROVIDER_ID,
+  requiresInProcess,
+  resolveNodeSourceContext,
+} from "@cogni/shared-langgraph-graphs/inproc";
+export type { LangGraphCatalog } from "@cogni/shared-langgraph-graphs";
 // Re-export runtime types (interfaces only, not implementations)
 export type { MakeLangChainToolOptions } from "./runtime/index";
 export type { McpServerConfig, McpServersConfig } from "./runtime/mcp/index";

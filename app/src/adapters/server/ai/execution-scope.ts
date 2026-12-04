@@ -29,6 +29,10 @@ export interface ExecutionScope {
   readonly billing: BillingContext;
   /** Actor who initiated this run. Used by tools that need user-scoped operations (e.g., schedule CRUD). */
   readonly actorUserId?: string;
+  /** The seeded principal this run acts as (set by the provider's `runAs`, never from a payload). */
+  readonly principalId?: string;
+  /** The authenticated caller the run acts for (the human who chats or owns the schedule). */
+  readonly subjectUserId?: string;
   /** Chat-only temporary tech debt — browser disconnect, not durable cancellation. */
   readonly abortSignal?: AbortSignal;
   /** Resolved LlmService for this run (from ModelProviderPort.createLlmService). */
