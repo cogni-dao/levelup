@@ -40,6 +40,9 @@ export const EVENT_NAMES = {
   // A citing patch's (atom, item) pairs recorded, or not recorded (story.0061): counts and reason only.
   KNOWLEDGE_CITE_PAIRS_RECORDED: "knowledge.cite_pairs_recorded",
   KNOWLEDGE_CITE_PAIRS_WRITE_FAILED: "knowledge.cite_pairs_write_failed",
+  KNOWLEDGE_CONTRIBUTIONS_DIFF_PARITY: "knowledge.contributions.diff_parity",
+  KNOWLEDGE_CONTRIBUTIONS_DIFF_PARITY_FAILED:
+    "knowledge.contributions.diff_parity_failed",
   SCHEDULE_DETAIL_READ: "schedules.detail_read",
   SCHEDULE_HISTORY_READ: "schedules.history_read",
   AI_THREAD_READ: "ai.thread_read",
