@@ -34,6 +34,11 @@ import {
 	workItemsPatchOperation,
 	workItemsReleaseOperation,
 } from "@cogni/node-contracts";
+import {
+	CORE_MCP_READ_TOOL_NAMES,
+	MCP_WRITE_TOOL_AUTHORITY,
+	WEBMCP_TOOL_NAMES,
+} from "@cogni-dao/node-mcp";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -101,6 +106,20 @@ export async function GET(request: Request) {
 			workItemClaims: `${origin}/api/v1/work/items/{id}/claims`,
 			workItemHeartbeat: `${origin}/api/v1/work/items/{id}/heartbeat`,
 			workItemCoordination: `${origin}/api/v1/work/items/{id}/coordination`,
+			// Stateless Streamable HTTP MCP (@cogni-dao/node-mcp); the same bearer key or session.
+			mcp: `${origin}/api/v1/mcp`,
+		},
+		mcp: {
+			endpoint: `${origin}/api/v1/mcp`,
+			transport: "streamable-http",
+			stateless: true,
+			auth: { type: "bearer" },
+			readTools: CORE_MCP_READ_TOOL_NAMES,
+			writeTools: MCP_WRITE_TOOL_AUTHORITY,
+			browser: {
+				api: "document.modelContext ?? navigator.modelContext",
+				tools: WEBMCP_TOOL_NAMES,
+			},
 		},
 		actions: {
 			listWorkItems: {

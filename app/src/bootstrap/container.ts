@@ -12,33 +12,12 @@
  * @public
  */
 
-import type { EdoCapability, KnowledgeCapability } from "@cogni/knowledge-store/contracts";
 import type { ToolSourcePort } from "@cogni/ai-core";
 import type {
 	MetricsCapability,
 	RepoCapability,
 	WebSearchCapability,
 } from "@cogni/ai-tools";
-import {
-	LEVELUP_CORE_TOOL_BUNDLE,
-	LEVELUP_LOCAL_TOOL_BUNDLE,
-	LEVELUP_SHARED_TOOL_BUNDLE,
-} from "@/bootstrap/ai/evaluation-baseline";
-import {
-	type GoalsProgress,
-	KpiBindingsSchema,
-	type MetricService,
-} from "@cogni-dao/metrics";
-import {
-	CitePairRecorder,
-	KnowledgeReadCounter as PostgresKnowledgeReadCounter,
-	type UsageLogEvent,
-} from "@cogni-dao/metrics/usage";
-import {
-	createGoalMetrics,
-	createGoalMetricTools,
-	createGoalProgressReader,
-} from "@/bootstrap/capabilities/goal-metrics";
 import type { AttributionStore } from "@cogni/attribution-ledger";
 import {
 	createDefaultRegistries,
@@ -58,6 +37,7 @@ import { createTigerBeetleAdapter } from "@cogni/financial-ledger/adapters";
 import type { UserId } from "@cogni/ids";
 import { toUserId, userActor } from "@cogni/ids";
 import {
+	bindEdoToolCapability,
 	type ContributionService,
 	createContributionService,
 	createEdoCapability,
@@ -72,12 +52,16 @@ import {
 	createDoltgresEntryResolver,
 	createDoltgresInboxStates,
 	createDoltgresPusher,
+	DoltBranchSessionRunner,
 	DoltgresEdoResolverAdapter,
 	DoltgresKnowledgeContributionAdapter,
-	DoltBranchSessionRunner,
 	DoltgresKnowledgeStoreAdapter,
 	wrapPushSafe,
 } from "@cogni/knowledge-store/adapters/doltgres";
+import type {
+	EdoCapability,
+	KnowledgeCapability,
+} from "@cogni/knowledge-store/contracts";
 import { parseMcpConfigFromEnv } from "@cogni/langgraph-graphs";
 import {
 	COGNI_SYSTEM_PRINCIPAL_USER_ID,
@@ -93,15 +77,26 @@ import { PrivyOperatorWalletAdapter } from "@cogni/operator-wallet/adapters/priv
 import type { ScheduleControlPort } from "@cogni/scheduler-core";
 import type { ScheduleRunReader } from "@cogni/scheduling";
 import { PostgresScheduleRunReader } from "@cogni/scheduling/adapters/postgres";
-import type { WorkItemArtifactDeps, WorkItemQueryPort } from "@cogni/work-items";
-import { DoltgresLevelUpWorkItemAdapter } from "@/adapters/server/db/doltgres/shared-work-items-adapter";
+import type {
+	WorkItemArtifactDeps,
+	WorkItemQueryPort,
+} from "@cogni/work-items";
 import { MarkdownWorkItemAdapter } from "@cogni/work-items/markdown";
+import {
+	type GoalsProgress,
+	KpiBindingsSchema,
+	type MetricService,
+} from "@cogni-dao/metrics";
+import {
+	CitePairRecorder,
+	KnowledgeReadCounter as PostgresKnowledgeReadCounter,
+	type UsageLogEvent,
+} from "@cogni-dao/metrics/usage";
 import {
 	Client as TemporalClient,
 	Connection as TemporalConnection,
 	type WorkflowClient,
 } from "@temporalio/client";
-import { createStreamRedisClient } from "@/bootstrap/stream-redis-client";
 import type { Logger } from "pino";
 import {
 	ALCHEMY_ADAPTER_VERSION,
@@ -117,11 +112,10 @@ import {
 	DrizzleScheduleUserAdapter,
 	DrizzleThreadPersistenceAdapter,
 	EvmRpcOnChainVerifierAdapter,
+	findExecutionScope,
 	GITHUB_ADAPTER_VERSION,
 	GitHubWebhookNormalizer,
 	getAppDb,
-	findExecutionScope,
-	getExecutionScope,
 	LangfuseAdapter,
 	LiteLlmAdapter,
 	type MimirAdapterConfig,
@@ -134,7 +128,6 @@ import {
 	ViemEvmOnchainClient,
 	ViemTreasuryAdapter,
 } from "@/adapters/server";
-import { withReadCounting } from "@/adapters/server/knowledge-usage/counting-knowledge-capability";
 import { ServiceDrizzleAccountService } from "@/adapters/server/accounts/drizzle.adapter";
 import {
 	AggregatingModelCatalog,
@@ -146,7 +139,9 @@ import {
 	OpenAiCompatibleModelProvider,
 	PlatformModelProvider,
 } from "@/adapters/server/ai/providers";
+import { DoltgresLevelUpWorkItemAdapter } from "@/adapters/server/db/doltgres/shared-work-items-adapter";
 import { getServiceDb } from "@/adapters/server/db/drizzle.service-client";
+import { withReadCounting } from "@/adapters/server/knowledge-usage/counting-knowledge-capability";
 import { ServiceDrizzlePaymentAttemptRepository } from "@/adapters/server/payments/drizzle-payment-attempt.adapter";
 import { SplitTreasurySettlementAdapter } from "@/adapters/server/treasury/split-treasury-settlement.adapter";
 import {
@@ -160,27 +155,39 @@ import {
 	type AgentToolAuthority,
 	createAgentToolAuthority,
 } from "@/bootstrap/agent-authority";
+import {
+	LEVELUP_CORE_TOOL_BUNDLE,
+	LEVELUP_LOCAL_TOOL_BUNDLE,
+	LEVELUP_SHARED_TOOL_BUNDLE,
+} from "@/bootstrap/ai/evaluation-baseline";
 import { createToolBindings } from "@/bootstrap/ai/tool-bindings";
 import { createBoundToolSource } from "@/bootstrap/ai/tool-source.factory";
+import { createCitationLinksPort } from "@/bootstrap/capabilities/citation-links";
+import {
+	createGoalMetrics,
+	createGoalMetricTools,
+	createGoalProgressReader,
+} from "@/bootstrap/capabilities/goal-metrics";
 import {
 	createMetricsCapability,
 	derivePrometheusQueryUrl,
 } from "@/bootstrap/capabilities/metrics";
-import { createCitationLinksPort } from "@/bootstrap/capabilities/citation-links";
 import { createRepoCapability } from "@/bootstrap/capabilities/repo";
 import { createScheduleCapability } from "@/bootstrap/capabilities/schedule";
 import { stubVcsCapability } from "@/bootstrap/capabilities/vcs";
 import { createWebSearchCapability } from "@/bootstrap/capabilities/web-search";
 import { createWorkItemCapability } from "@/bootstrap/capabilities/work-item";
-import {
-  createPrFactsPort,
-  resolveWorkItemsPrRepos,
-} from "@/bootstrap/capabilities/work-item-pr-facts";
 import { createMoveMetricPorts } from "@/bootstrap/capabilities/work-item-moves";
-import { createApproversNodeAdminAuthority } from "@/bootstrap/node-admin-gate";
+import {
+	createPrFactsPort,
+	resolveWorkItemsPrRepos,
+} from "@/bootstrap/capabilities/work-item-pr-facts";
 import type { RateLimitBypassConfig } from "@/bootstrap/http/wrapPublicRoute";
-import { startProcessHealthPublisher } from "@/bootstrap/publishers";
 import { localReadinessPreflight } from "@/bootstrap/local-readiness-preflight";
+import { createApproversNodeAdminAuthority } from "@/bootstrap/node-admin-gate";
+import { startProcessHealthPublisher } from "@/bootstrap/publishers";
+import { runAttribution } from "@/bootstrap/run-attribution";
+import { createStreamRedisClient } from "@/bootstrap/stream-redis-client";
 import type {
 	AccountService,
 	AiTelemetryPort,
@@ -232,7 +239,9 @@ export type UnhandledErrorPolicy = "rethrow" | "respond_500";
 
 class DoltgresNotConfiguredError extends Error {
 	constructor() {
-		super("Doltgres is not configured for this node. Set DOLTGRES_URL to enable the work-items API.");
+		super(
+			"Doltgres is not configured for this node. Set DOLTGRES_URL to enable the work-items API.",
+		);
 		this.name = "DoltgresNotConfiguredError";
 	}
 }
@@ -380,7 +389,7 @@ export function getContainer(): Container {
 		// Dynamic import avoids a static container/job cycle.
 		if (_container.goalMetrics)
 			void import("@/bootstrap/jobs/metrics-refresh.job").then((job) =>
-				job.startMetricsSyncOnBoot()
+				job.startMetricsSyncOnBoot(),
 			);
 	}
 	return _container;
@@ -824,20 +833,27 @@ function createContainer(): Container {
 		const workItemsClient = createWorkItemsClient();
 		// Node stores start their allocator at 1; operator alone reserves the
 		// imported legacy range below 5000.
-		doltgresWorkItems = new DoltgresLevelUpWorkItemAdapter(workItemsClient, log, {
-			recreateClient: createWorkItemsClient, legacyClient: createWorkItemsClient(),
-			// task.0086: pins a patch's cites to commits with lock-free reads on the
-			// knowledge pool, never on the writer connection that holds the lock.
-			entryResolver: createDoltgresEntryResolver(doltClient),
-			// story.0033: a `moves` entry pins the metric's latest good observation as its baseline.
-			metricBaseline: moveMetrics.baselines,
-			// task.0122: the status gates read a PR's head and merge state (before the writer lock) over unauthenticated
-			// GitHub REST, and an inbox's head and merge state locally on the knowledge pool.
-			prFacts: createPrFactsPort(),
-			inboxes: createDoltgresInboxStates(doltClient),
-			...(prRepos.repos.length ? { prRepos: prRepos.repos } : {}),
-			...(env.APP_BASE_URL ? { hubOrigin: new URL(env.APP_BASE_URL).origin } : {}),
-		});
+		doltgresWorkItems = new DoltgresLevelUpWorkItemAdapter(
+			workItemsClient,
+			log,
+			{
+				recreateClient: createWorkItemsClient,
+				legacyClient: createWorkItemsClient(),
+				// task.0086: pins a patch's cites to commits with lock-free reads on the
+				// knowledge pool, never on the writer connection that holds the lock.
+				entryResolver: createDoltgresEntryResolver(doltClient),
+				// story.0033: a `moves` entry pins the metric's latest good observation as its baseline.
+				metricBaseline: moveMetrics.baselines,
+				// task.0122: the status gates read a PR's head and merge state (before the writer lock) over unauthenticated
+				// GitHub REST, and an inbox's head and merge state locally on the knowledge pool.
+				prFacts: createPrFactsPort(),
+				inboxes: createDoltgresInboxStates(doltClient),
+				...(prRepos.repos.length ? { prRepos: prRepos.repos } : {}),
+				...(env.APP_BASE_URL
+					? { hubOrigin: new URL(env.APP_BASE_URL).origin }
+					: {}),
+			},
+		);
 		// story.0061: a successful patch also records the (atom, item) pairs it cites; the route and the agent tool share
 		// this patch, and the record never fails or delays it. The adapter is a class, so the decorator inherits from it
 		// rather than spreading it.
@@ -848,9 +864,9 @@ function createContainer(): Container {
 				patch: {
 					value: async (
 						input: Parameters<WorkItemsDoltgresPort["patch"]>[0],
-						principalId: string,
+						attribution: Parameters<WorkItemsDoltgresPort["patch"]>[1],
 					) => {
-						const item = await leased.patch(input, principalId);
+						const item = await leased.patch(input, attribution);
 						if (input.cites?.length) {
 							citePairs.record(item.id, item.revision, input.cites);
 						}
@@ -869,16 +885,23 @@ function createContainer(): Container {
 					ownOrigin: env.APP_BASE_URL,
 				}
 			: undefined;
-		const createKnowledgeBranchClient = () => buildDoltgresClient({
-			connectionString: env.DOLTGRES_URL as string,
-			applicationName: `cogni_knowledge_branch_${env.SERVICE_NAME ?? "app"}`,
-			max: 1,
-		});
-		const knowledgeWriter = new DoltBranchSessionRunner(createKnowledgeBranchClient(), {
-			writerProtocol: "database", logger: log, recreateClient: createKnowledgeBranchClient,
-		});
+		const createKnowledgeBranchClient = () =>
+			buildDoltgresClient({
+				connectionString: env.DOLTGRES_URL as string,
+				applicationName: `cogni_knowledge_branch_${env.SERVICE_NAME ?? "app"}`,
+				max: 1,
+			});
+		const knowledgeWriter = new DoltBranchSessionRunner(
+			createKnowledgeBranchClient(),
+			{
+				writerProtocol: "database",
+				logger: log,
+				recreateClient: createKnowledgeBranchClient,
+			},
+		);
 		const knowledgePort = new DoltgresKnowledgeStoreAdapter({
-			sql: doltClient, writerSession: knowledgeWriter,
+			sql: doltClient,
+			writerSession: knowledgeWriter,
 		});
 		knowledgeStorePort = knowledgePort;
 		goalMetrics = createGoalMetrics({
@@ -1019,19 +1042,19 @@ function createContainer(): Container {
 		backlogReader: doltgresWorkItems,
 		backlogWriter: {
 			store: doltgresWorkItems,
-			principalId: () => {
-				const actor = getExecutionScope().actorUserId;
-				if (!actor) throw new Error("Authenticated work-item actor required");
-				return actor;
-			},
+			attribution: runAttribution,
 		},
 	});
 
 	// ToolSource with real implementations (per CAPABILITY_INJECTION)
+	const edoToolCapability = bindEdoToolCapability(
+		edoCapability,
+		runAttribution,
+	);
 	const toolBindings = createToolBindings({
 		nodePublicOrigin: env.APP_BASE_URL,
 		knowledgeCapability,
-		edoCapability,
+		edoCapability: edoToolCapability,
 		metricsCapability,
 		webSearchCapability,
 		repoCapability,
@@ -1052,7 +1075,7 @@ function createContainer(): Container {
 	const toolSource = createBoundToolSource(
 		LEVELUP_LOCAL_TOOL_BUNDLE,
 		{ ...toolBindings, ...metricTools.bindings },
-		LEVELUP_SHARED_TOOL_BUNDLE
+		LEVELUP_SHARED_TOOL_BUNDLE,
 	);
 
 	// One authority: its permission catalog derives from the tool contracts. Service role: agent_roles / agent_principals are deny-all for the app role.

@@ -16,24 +16,25 @@
  */
 
 import {
-  workItemsDeleteOperation,
-  workItemsGetOperation,
-  workItemsPatchOperation,
+	workItemsDeleteOperation,
+	workItemsGetOperation,
+	workItemsPatchOperation,
 } from "@cogni/node-contracts";
 import {
-  handleWorkItemPatch,
-  workItemWriteErrorResponse,
+	handleWorkItemPatch,
+	routeAttribution,
+	workItemWriteErrorResponse,
 } from "@cogni/work-items";
 import { NextResponse } from "next/server";
 
 import {
-  deleteWorkItem,
-  getWorkItem,
-  patchWorkItem,
-  WorkItemForbiddenError,
-  WorkItemNotFoundError,
-  WorkItemsBackendNotReadyError,
-  NodeAdminRequiredError,
+	deleteWorkItem,
+	getWorkItem,
+	NodeAdminRequiredError,
+	patchWorkItem,
+	WorkItemForbiddenError,
+	WorkItemNotFoundError,
+	WorkItemsBackendNotReadyError,
 } from "@/app/_facades/work/items.server";
 import { getSessionUser } from "@/app/_lib/auth/session";
 import { wrapRouteHandlerWithLogging } from "@/bootstrap/http";
@@ -46,59 +47,61 @@ export const runtime = "nodejs";
  * Doltgres, falling back to the legacy markdown port when not imported.
  */
 export const GET = wrapRouteHandlerWithLogging<{
-  params: Promise<{ id: string }>;
+	params: Promise<{ id: string }>;
 }>(
-  { routeId: "work.items.get", auth: { mode: "required", getSessionUser } },
-  async (ctx, request, _sessionUser, context) => {
-    if (!context) throw new Error("context required for dynamic routes");
-    const { id } = await context.params;
+	{ routeId: "work.items.get", auth: { mode: "required", getSessionUser } },
+	async (ctx, request, _sessionUser, context) => {
+		if (!context) throw new Error("context required for dynamic routes");
+		const { id } = await context.params;
 
-    // `?include=links,artifacts,history` (comma list) and `?artifact=<id>`: optional envelope parts. Unknown parts are a 400, not ignored.
-    const params = new URL(request.url).searchParams;
-    const requested = params
-      .getAll("include")
-      .flatMap((value) => value.split(","))
-      .filter(Boolean);
-    const artifact = params.get("artifact");
-    const input = workItemsGetOperation.input.safeParse({
-      id,
-      ...(requested.length && { include: requested }),
-      ...(artifact !== null && { artifact }),
-    });
-    if (!input.success) {
-      return NextResponse.json(
-        { error: "invalid input", issues: input.error.issues },
-        { status: 400 }
-      );
-    }
+		// `?include=links,artifacts,history` (comma list) and `?artifact=<id>`: optional envelope parts. Unknown parts are a 400, not ignored.
+		const params = new URL(request.url).searchParams;
+		const requested = params
+			.getAll("include")
+			.flatMap((value) => value.split(","))
+			.filter(Boolean);
+		const artifact = params.get("artifact");
+		const input = workItemsGetOperation.input.safeParse({
+			id,
+			...(requested.length && { include: requested }),
+			...(artifact !== null && { artifact }),
+		});
+		if (!input.success) {
+			return NextResponse.json(
+				{ error: "invalid input", issues: input.error.issues },
+				{ status: 400 },
+			);
+		}
 
-    let item: Awaited<ReturnType<typeof getWorkItem>>;
-    try {
-      item = await getWorkItem(id, {
-        signal: request.signal,
-        includeLinks: input.data.include?.includes("links") ?? false,
-        includeArtifacts: input.data.include?.includes("artifacts") ?? false,
-        includeHistory: input.data.include?.includes("history") ?? false,
-        ...(input.data.artifact !== undefined && { artifactId: input.data.artifact }),
-      });
-    } catch (e) {
-      if (e instanceof WorkItemsBackendNotReadyError) {
-        return NextResponse.json({ error: e.message }, { status: 503 });
-      }
-      throw e;
-    }
+		let item: Awaited<ReturnType<typeof getWorkItem>>;
+		try {
+			item = await getWorkItem(id, {
+				signal: request.signal,
+				includeLinks: input.data.include?.includes("links") ?? false,
+				includeArtifacts: input.data.include?.includes("artifacts") ?? false,
+				includeHistory: input.data.include?.includes("history") ?? false,
+				...(input.data.artifact !== undefined && {
+					artifactId: input.data.artifact,
+				}),
+			});
+		} catch (e) {
+			if (e instanceof WorkItemsBackendNotReadyError) {
+				return NextResponse.json({ error: e.message }, { status: 503 });
+			}
+			throw e;
+		}
 
-    if (!item) {
-      return NextResponse.json(
-        { error: `Work item not found: ${id}` },
-        { status: 404 }
-      );
-    }
+		if (!item) {
+			return NextResponse.json(
+				{ error: `Work item not found: ${id}` },
+				{ status: 404 },
+			);
+		}
 
-    ctx.log.info({ workItemId: id }, "work.items.get_success");
+		ctx.log.info({ workItemId: id }, "work.items.get_success");
 
-    return NextResponse.json(workItemsGetOperation.output.parse(item));
-  }
+		return NextResponse.json(workItemsGetOperation.output.parse(item));
+	},
 );
 
 /**
@@ -108,49 +111,67 @@ export const GET = wrapRouteHandlerWithLogging<{
  * the row was inserted. The path id remains authoritative over request data.
  */
 export const PATCH = wrapRouteHandlerWithLogging<{
-  params: Promise<{ id: string }>;
+	params: Promise<{ id: string }>;
 }>(
-  { routeId: "work.items.patch", auth: { mode: "required", getSessionUser } },
-  async (ctx, request, sessionUser, context) => {
-    if (!context) throw new Error("context required for dynamic routes");
-    if (!sessionUser) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    }
+	{ routeId: "work.items.patch", auth: { mode: "required", getSessionUser } },
+	async (ctx, request, sessionUser, context) => {
+		if (!context) throw new Error("context required for dynamic routes");
+		if (!sessionUser) {
+			return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+		}
 
-    const { id } = await context.params;
-    // The package owns parse, refusals and the one terminal event (bug.0063); this route keeps auth, the actor and node errors.
-    const result = await handleWorkItemPatch(id, {
-      readJson: () => request.json(),
-      parse: (body) => workItemsPatchOperation.input.safeParse(body),
-      write: (input) =>
-        patchWorkItem(input, {
-          id: sessionUser.id,
-          walletAddress: sessionUser.walletAddress,
-        }),
-      toBody: (patched) => workItemsPatchOperation.output.parse(patched),
-      mapNodeError: (e) => {
-        if (e instanceof WorkItemNotFoundError)
-          return { status: 404, errorCode: "not_found", body: { error: e.message } };
-        if (e instanceof WorkItemForbiddenError)
-          return { status: 403, errorCode: "forbidden", body: { error: e.message } };
-        if (e instanceof NodeAdminRequiredError)
-          return {
-            status: e.status,
-            errorCode: e.errorCode,
-            body: { error: e.message, errorCode: e.errorCode, action: e.action },
-          };
-        if (e instanceof WorkItemsBackendNotReadyError)
-          return {
-            status: 503,
-            errorCode: "backend_unavailable",
-            body: { error: e.message },
-          };
-        return undefined;
-      },
-    });
-    ctx.log.info(result.event, result.event.event);
-    return NextResponse.json(result.body, { status: result.status });
-  }
+		const { id } = await context.params;
+		const attribution = routeAttribution(sessionUser.id);
+		// The package owns parse, refusals and the one terminal event (bug.0063); this route keeps auth, the actor and node errors.
+		const result = await handleWorkItemPatch(id, {
+			readJson: () => request.json(),
+			parse: (body) => workItemsPatchOperation.input.safeParse(body),
+			attribution,
+			write: (input) =>
+				patchWorkItem(
+					input,
+					{
+						id: sessionUser.id,
+						walletAddress: sessionUser.walletAddress,
+					},
+					attribution,
+				),
+			toBody: (patched) => workItemsPatchOperation.output.parse(patched),
+			mapNodeError: (e) => {
+				if (e instanceof WorkItemNotFoundError)
+					return {
+						status: 404,
+						errorCode: "not_found",
+						body: { error: e.message },
+					};
+				if (e instanceof WorkItemForbiddenError)
+					return {
+						status: 403,
+						errorCode: "forbidden",
+						body: { error: e.message },
+					};
+				if (e instanceof NodeAdminRequiredError)
+					return {
+						status: e.status,
+						errorCode: e.errorCode,
+						body: {
+							error: e.message,
+							errorCode: e.errorCode,
+							action: e.action,
+						},
+					};
+				if (e instanceof WorkItemsBackendNotReadyError)
+					return {
+						status: 503,
+						errorCode: "backend_unavailable",
+						body: { error: e.message },
+					};
+				return undefined;
+			},
+		});
+		ctx.log.info(result.event, result.event.event);
+		return NextResponse.json(result.body, { status: result.status });
+	},
 );
 
 /**
@@ -161,53 +182,53 @@ export const PATCH = wrapRouteHandlerWithLogging<{
  * not 500. Returns `{id, deleted: true}` on success.
  */
 export const DELETE = wrapRouteHandlerWithLogging<{
-  params: Promise<{ id: string }>;
+	params: Promise<{ id: string }>;
 }>(
-  { routeId: "work.items.delete", auth: { mode: "required", getSessionUser } },
-  async (ctx, _request, sessionUser, context) => {
-    if (!context) throw new Error("context required for dynamic routes");
-    if (!sessionUser) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    }
+	{ routeId: "work.items.delete", auth: { mode: "required", getSessionUser } },
+	async (ctx, _request, sessionUser, context) => {
+		if (!context) throw new Error("context required for dynamic routes");
+		if (!sessionUser) {
+			return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+		}
 
-    const { id } = await context.params;
+		const { id } = await context.params;
 
-    const inputParse = workItemsDeleteOperation.input.safeParse({ id });
-    if (!inputParse.success) {
-      return NextResponse.json(
-        { error: "invalid input", issues: inputParse.error.issues },
-        { status: 400 }
-      );
-    }
+		const inputParse = workItemsDeleteOperation.input.safeParse({ id });
+		if (!inputParse.success) {
+			return NextResponse.json(
+				{ error: "invalid input", issues: inputParse.error.issues },
+				{ status: 400 },
+			);
+		}
 
-    try {
-      const deleted = await deleteWorkItem(id, {
-        id: sessionUser.id,
-      });
-      if (!deleted) {
-        return NextResponse.json(
-          { error: `Work item not found: ${id}` },
-          { status: 404 }
-        );
-      }
-      ctx.log.info({ workItemId: id }, "work.items.delete_success");
-      return NextResponse.json(
-        workItemsDeleteOperation.output.parse({ id, deleted: true })
-      );
-    } catch (e) {
-      // The package owns every write-contract answer (scores, reason, cites, moves, revision
-      // conflict, write outcome unknown, resolver and baseline failures) and matches by name.
-      const mapped = workItemWriteErrorResponse(e, "patch");
-      if (mapped) {
-        return NextResponse.json(mapped.body, { status: mapped.status });
-      }
-      if (e instanceof WorkItemForbiddenError) {
-        return NextResponse.json({ error: e.message }, { status: 403 });
-      }
-      if (e instanceof WorkItemsBackendNotReadyError) {
-        return NextResponse.json({ error: e.message }, { status: 503 });
-      }
-      throw e;
-    }
-  }
+		try {
+			const deleted = await deleteWorkItem(id, {
+				id: sessionUser.id,
+			});
+			if (!deleted) {
+				return NextResponse.json(
+					{ error: `Work item not found: ${id}` },
+					{ status: 404 },
+				);
+			}
+			ctx.log.info({ workItemId: id }, "work.items.delete_success");
+			return NextResponse.json(
+				workItemsDeleteOperation.output.parse({ id, deleted: true }),
+			);
+		} catch (e) {
+			// The package owns every write-contract answer (scores, reason, cites, moves, revision
+			// conflict, write outcome unknown, resolver and baseline failures) and matches by name.
+			const mapped = workItemWriteErrorResponse(e, "patch");
+			if (mapped) {
+				return NextResponse.json(mapped.body, { status: mapped.status });
+			}
+			if (e instanceof WorkItemForbiddenError) {
+				return NextResponse.json({ error: e.message }, { status: 403 });
+			}
+			if (e instanceof WorkItemsBackendNotReadyError) {
+				return NextResponse.json({ error: e.message }, { status: 503 });
+			}
+			throw e;
+		}
+	},
 );
