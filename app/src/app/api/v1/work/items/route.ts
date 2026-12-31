@@ -12,18 +12,18 @@
  */
 
 import {
-  workItemsCreateOperation,
-  workItemsListOperation,
+	workItemsCreateOperation,
+	workItemsListOperation,
 } from "@cogni/node-contracts";
-import { handleWorkItemCreate } from "@cogni/work-items";
+import { handleWorkItemCreate, routeAttribution } from "@cogni/work-items";
 import { NextResponse } from "next/server";
 
 import {
-  createWorkItem,
-  InvalidCursorError,
-  listWorkItems,
-  WorkItemsBackendNotReadyError,
-  NodeAdminRequiredError,
+	createWorkItem,
+	InvalidCursorError,
+	listWorkItems,
+	NodeAdminRequiredError,
+	WorkItemsBackendNotReadyError,
 } from "@/app/_facades/work/items.server";
 import { getSessionUser } from "@/app/_lib/auth/session";
 import { wrapRouteHandlerWithLogging } from "@/bootstrap/http";
@@ -39,55 +39,62 @@ export const runtime = "nodejs";
  * Doltgres-allocated items (≥5000) — their ID ranges are disjoint.
  */
 export const GET = wrapRouteHandlerWithLogging(
-  { routeId: "work.items.list", auth: { mode: "required", getSessionUser } },
-  async (ctx, request) => {
-    const url = new URL(request.url);
+	{ routeId: "work.items.list", auth: { mode: "required", getSessionUser } },
+	async (ctx, request) => {
+		const url = new URL(request.url);
 
-    const typesParam = url.searchParams.get("types");
-    const statusesParam = url.searchParams.get("statuses");
-    const textParam = url.searchParams.get("text");
-    const actorParam = url.searchParams.get("actor");
-    const projectIdParam = url.searchParams.get("projectId");
-    const nodeParam = url.searchParams.get("node");
-    const limitParam = url.searchParams.get("limit");
-    const cursorParam = url.searchParams.get("cursor");
-    const scoredParam = url.searchParams.get("scored");
+		const typesParam = url.searchParams.get("types");
+		const statusesParam = url.searchParams.get("statuses");
+		const textParam = url.searchParams.get("text");
+		const actorParam = url.searchParams.get("actor");
+		const projectIdParam = url.searchParams.get("projectId");
+		const nodeParam = url.searchParams.get("node");
+		const limitParam = url.searchParams.get("limit");
+		const cursorParam = url.searchParams.get("cursor");
+		const scoredParam = url.searchParams.get("scored");
 
-    const input = workItemsListOperation.input.parse({
-      labels: url.searchParams.get("labels")?.split(","),
-      labelPrefix: url.searchParams.get("labelPrefix") ?? undefined,
-      scored: scoredParam === null ? undefined : scoredParam === "true" ? true : scoredParam === "false" ? false : scoredParam,
-      types: typesParam ? typesParam.split(",") : undefined,
-      statuses: statusesParam ? statusesParam.split(",") : undefined,
-      text: textParam ?? undefined,
-      actor: actorParam ?? undefined,
-      projectId: projectIdParam ?? undefined,
-      node: nodeParam
-        ? nodeParam.includes(",")
-          ? nodeParam.split(",")
-          : nodeParam
-        : undefined,
-      limit: limitParam ? Number(limitParam) : undefined,
-      cursor: cursorParam ?? undefined,
-    });
+		const input = workItemsListOperation.input.parse({
+			labels: url.searchParams.get("labels")?.split(","),
+			labelPrefix: url.searchParams.get("labelPrefix") ?? undefined,
+			scored:
+				scoredParam === null
+					? undefined
+					: scoredParam === "true"
+						? true
+						: scoredParam === "false"
+							? false
+							: scoredParam,
+			types: typesParam ? typesParam.split(",") : undefined,
+			statuses: statusesParam ? statusesParam.split(",") : undefined,
+			text: textParam ?? undefined,
+			actor: actorParam ?? undefined,
+			projectId: projectIdParam ?? undefined,
+			node: nodeParam
+				? nodeParam.includes(",")
+					? nodeParam.split(",")
+					: nodeParam
+				: undefined,
+			limit: limitParam ? Number(limitParam) : undefined,
+			cursor: cursorParam ?? undefined,
+		});
 
-    let result: Awaited<ReturnType<typeof listWorkItems>>;
-    try {
-      result = await listWorkItems(input);
-    } catch (e) {
-      if (e instanceof InvalidCursorError) {
-        return NextResponse.json({ error: "invalid cursor" }, { status: 400 });
-      }
-      if (e instanceof WorkItemsBackendNotReadyError) {
-        return NextResponse.json({ error: e.message }, { status: 503 });
-      }
-      throw e;
-    }
+		let result: Awaited<ReturnType<typeof listWorkItems>>;
+		try {
+			result = await listWorkItems(input);
+		} catch (e) {
+			if (e instanceof InvalidCursorError) {
+				return NextResponse.json({ error: "invalid cursor" }, { status: 400 });
+			}
+			if (e instanceof WorkItemsBackendNotReadyError) {
+				return NextResponse.json({ error: e.message }, { status: 503 });
+			}
+			throw e;
+		}
 
-    ctx.log.info({ count: result.items.length }, "work.items.list_success");
+		ctx.log.info({ count: result.items.length }, "work.items.list_success");
 
-    return NextResponse.json(workItemsListOperation.output.parse(result));
-  }
+		return NextResponse.json(workItemsListOperation.output.parse(result));
+	},
 );
 
 /**
@@ -98,38 +105,48 @@ export const GET = wrapRouteHandlerWithLogging(
  * The package route core answers every write-contract refusal and logs the one terminal event.
  */
 export const POST = wrapRouteHandlerWithLogging(
-  { routeId: "work.items.create", auth: { mode: "required", getSessionUser } },
-  async (ctx, request, sessionUser) => {
-    if (!sessionUser) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    }
-    // The package owns parse, refusals and the one terminal event (bug.0063); this route keeps auth, the actor and node errors.
-    const result = await handleWorkItemCreate({
-      readJson: () => request.json(),
-      parse: (body) => workItemsCreateOperation.input.safeParse(body),
-      write: (input) =>
-        createWorkItem(input, {
-          id: sessionUser.id,
-          walletAddress: sessionUser.walletAddress,
-        }),
-      toBody: (created) => workItemsCreateOperation.output.parse(created),
-      mapNodeError: (e) => {
-        if (e instanceof NodeAdminRequiredError)
-          return {
-            status: e.status,
-            errorCode: e.errorCode,
-            body: { error: e.message, errorCode: e.errorCode, action: e.action },
-          };
-        if (e instanceof WorkItemsBackendNotReadyError)
-          return {
-            status: 503,
-            errorCode: "backend_unavailable",
-            body: { error: e.message },
-          };
-        return undefined;
-      },
-    });
-    ctx.log.info(result.event, result.event.event);
-    return NextResponse.json(result.body, { status: result.status });
-  }
+	{ routeId: "work.items.create", auth: { mode: "required", getSessionUser } },
+	async (ctx, request, sessionUser) => {
+		if (!sessionUser) {
+			return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+		}
+		const attribution = routeAttribution(sessionUser.id);
+		// The package owns parse, refusals and the one terminal event (bug.0063); this route keeps auth, the actor and node errors.
+		const result = await handleWorkItemCreate({
+			readJson: () => request.json(),
+			parse: (body) => workItemsCreateOperation.input.safeParse(body),
+			attribution,
+			write: (input) =>
+				createWorkItem(
+					input,
+					{
+						id: sessionUser.id,
+						walletAddress: sessionUser.walletAddress,
+					},
+					attribution,
+				),
+			toBody: (created) => workItemsCreateOperation.output.parse(created),
+			mapNodeError: (e) => {
+				if (e instanceof NodeAdminRequiredError)
+					return {
+						status: e.status,
+						errorCode: e.errorCode,
+						body: {
+							error: e.message,
+							errorCode: e.errorCode,
+							action: e.action,
+						},
+					};
+				if (e instanceof WorkItemsBackendNotReadyError)
+					return {
+						status: 503,
+						errorCode: "backend_unavailable",
+						body: { error: e.message },
+					};
+				return undefined;
+			},
+		});
+		ctx.log.info(result.event, result.event.event);
+		return NextResponse.json(result.body, { status: result.status });
+	},
 );

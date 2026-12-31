@@ -17,10 +17,11 @@
  */
 
 import {
-  artifactInvalidJson,
-  artifactsNotConfigured,
-  listWorkItemArtifacts,
-  recordWorkItemArtifact,
+	artifactInvalidJson,
+	artifactsNotConfigured,
+	listWorkItemArtifacts,
+	recordWorkItemArtifact,
+	routeAttribution,
 } from "@cogni/work-items";
 import { NextResponse } from "next/server";
 
@@ -34,61 +35,71 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export const POST = wrapRouteHandlerWithLogging<{
-  params: Promise<{ id: string }>;
+	params: Promise<{ id: string }>;
 }>(
-  {
-    routeId: "work.items.artifacts.create",
-    auth: { mode: "required", getSessionUser },
-  },
-  async (ctx, request, sessionUser, context) => {
-    if (!context) throw new Error("context required for dynamic routes");
-    if (!sessionUser) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    }
-    const { id } = await context.params;
-    const startedAt = Date.now();
+	{
+		routeId: "work.items.artifacts.create",
+		auth: { mode: "required", getSessionUser },
+	},
+	async (ctx, request, sessionUser, context) => {
+		if (!context) throw new Error("context required for dynamic routes");
+		if (!sessionUser) {
+			return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+		}
+		const { id } = await context.params;
+		const startedAt = Date.now();
 
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return respond(ctx, startedAt, artifactInvalidJson(id));
-    }
+		let body: unknown;
+		try {
+			body = await request.json();
+		} catch {
+			return respond(ctx, startedAt, artifactInvalidJson(id));
+		}
 
-    const deps = getContainer().workItemArtifacts;
-    if (!deps) return respond(ctx, startedAt, artifactsNotConfigured(id, "write"));
+		const deps = getContainer().workItemArtifacts;
+		if (!deps)
+			return respond(ctx, startedAt, artifactsNotConfigured(id, "write"));
 
-    return respond(
-      ctx,
-      startedAt,
-      await recordWorkItemArtifact(deps, id, sessionUser.id, body)
-    );
-  }
+		return respond(
+			ctx,
+			startedAt,
+			await recordWorkItemArtifact(
+				deps,
+				id,
+				routeAttribution(sessionUser.id),
+				body,
+			),
+		);
+	},
 );
 
 export const GET = wrapRouteHandlerWithLogging<{
-  params: Promise<{ id: string }>;
+	params: Promise<{ id: string }>;
 }>(
-  {
-    routeId: "work.items.artifacts.list",
-    auth: { mode: "required", getSessionUser },
-  },
-  async (ctx, request, sessionUser, context) => {
-    if (!sessionUser) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    }
-    if (!context) throw new Error("context required for dynamic routes");
-    const { id } = await context.params;
-    const startedAt = Date.now();
+	{
+		routeId: "work.items.artifacts.list",
+		auth: { mode: "required", getSessionUser },
+	},
+	async (ctx, request, sessionUser, context) => {
+		if (!sessionUser) {
+			return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+		}
+		if (!context) throw new Error("context required for dynamic routes");
+		const { id } = await context.params;
+		const startedAt = Date.now();
 
-    const deps = getContainer().workItemArtifacts;
-    if (!deps) return respond(ctx, startedAt, artifactsNotConfigured(id, "read"));
+		const deps = getContainer().workItemArtifacts;
+		if (!deps)
+			return respond(ctx, startedAt, artifactsNotConfigured(id, "read"));
 
-    const params = new URL(request.url).searchParams;
-    return respond(
-      ctx,
-      startedAt,
-      await listWorkItemArtifacts(deps, id, { view: params.get("view"), cursor: params.get("cursor") })
-    );
-  }
+		const params = new URL(request.url).searchParams;
+		return respond(
+			ctx,
+			startedAt,
+			await listWorkItemArtifacts(deps, id, {
+				view: params.get("view"),
+				cursor: params.get("cursor"),
+			}),
+		);
+	},
 );

@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { toWorkItemId } from "@cogni/work-items";
+import { routeAttribution, toWorkItemId } from "@cogni/work-items";
 import postgres, { type Sql } from "postgres";
 import {
 	GenericContainer,
@@ -85,42 +85,111 @@ describe("Doltgres 0.57.3 work-item acceptance", () => {
 		if (container) await container.stop();
 	});
 
-  it("composes published scores and v1 leases without changing protected content", async () => {
-    const pools: Sql[] = [];
-    const client = () => {
-      const pool = postgres(dbUrl, { max: 1, fetch_types: false });
-      pools.push(pool);
-      return pool;
-    };
-    const adapter = new DoltgresLevelUpWorkItemAdapter(client(), stageLogger, { legacyClient: client(), recreateClient: client });
-    const id = toWorkItemId("task.9598");
-    const owner = "baseline-owner";
-    const collaborator = "baseline-collaborator";
-    const scores = { goal: { v: 3 }, time: { v: 2 }, unblocks: { v: 3 }, ease: { v: 4, ev: "https://example.org/proof?q=1#section" }, confidence: { v: 3 }, agent: { v: 3 } };
-    try {
-      const created = await adapter.create({ id, type: "task", title: "Shared evaluation composition" }, owner);
-      const scored = await adapter.patch({ id, expectedRevision: created.revision, reason: "score the baseline", set: { scores } }, collaborator);
-      expect(scored.scores).toEqual(scores);
-      await expect(adapter.patch({ id, expectedRevision: created.revision, reason: "clear the baseline scores", set: { scores: null } }, collaborator)).rejects.toMatchObject({ name: "WorkItemRevisionConflictError" });
-      expect(await adapter.get(id)).toMatchObject({ title: "Shared evaluation composition", scores, revision: scored.revision });
-      const claimed = await adapter.claim({ id, runId: "baseline-run", command: "/baseline", principalId: owner });
-      expect(claimed.claimedByRun).toBe("baseline-run");
-      expect(claimed.scores).toEqual(scores);
-      expect(claimed.revision).toBeGreaterThan(scored.revision);
-      expect((await adapter.get(id))?.claimedByRun).toBe("baseline-run");
-      expect((await adapter.list({ ids: [id] })).items[0]).toMatchObject({ scores, claimedByRun: "baseline-run" });
-      await expect(adapter.claim({ id, runId: "intruder", command: "/baseline", principalId: collaborator })).rejects.toMatchObject({ name: "WorkItemLeaseConflictError" });
-      const beat = await adapter.heartbeat({ id, runId: "baseline-run", principalId: owner });
-      expect(beat.scores).toEqual(scores);
-      const released = await adapter.release({ id, runId: "baseline-run", principalId: owner });
-      expect(released.claimedByRun).toBeUndefined();
-      expect(released.scores).toEqual(scores);
-      const cleared = await adapter.patch({ id, expectedRevision: released.revision, reason: "clear the baseline scores", set: { scores: null } }, collaborator);
-      expect(cleared.scores).toBeUndefined();
-      await expect(adapter.delete(id, owner)).resolves.toBe(true);
-    } finally {
-      await Promise.all(pools.map((pool) => pool.end({ timeout: 0 }).catch(() => undefined)));
-    }
-  }, 60_000);
-
+	it("composes published scores and v1 leases without changing protected content", async () => {
+		const pools: Sql[] = [];
+		const client = () => {
+			const pool = postgres(dbUrl, { max: 1, fetch_types: false });
+			pools.push(pool);
+			return pool;
+		};
+		const adapter = new DoltgresLevelUpWorkItemAdapter(client(), stageLogger, {
+			legacyClient: client(),
+			recreateClient: client,
+		});
+		const id = toWorkItemId("task.9598");
+		const owner = "baseline-owner";
+		const collaborator = "baseline-collaborator";
+		const scores = {
+			goal: { v: 3 },
+			time: { v: 2 },
+			unblocks: { v: 3 },
+			ease: { v: 4, ev: "https://example.org/proof?q=1#section" },
+			confidence: { v: 3 },
+			agent: { v: 3 },
+		};
+		try {
+			const created = await adapter.create(
+				{ id, type: "task", title: "Shared evaluation composition" },
+				routeAttribution(owner),
+			);
+			const scored = await adapter.patch(
+				{
+					id,
+					expectedRevision: created.revision,
+					reason: "score the baseline",
+					set: { scores },
+				},
+				routeAttribution(collaborator),
+			);
+			expect(scored.scores).toEqual(scores);
+			await expect(
+				adapter.patch(
+					{
+						id,
+						expectedRevision: created.revision,
+						reason: "clear the baseline scores",
+						set: { scores: null },
+					},
+					routeAttribution(collaborator),
+				),
+			).rejects.toMatchObject({ name: "WorkItemRevisionConflictError" });
+			expect(await adapter.get(id)).toMatchObject({
+				title: "Shared evaluation composition",
+				scores,
+				revision: scored.revision,
+			});
+			const claimed = await adapter.claim({
+				id,
+				runId: "baseline-run",
+				command: "/baseline",
+				principalId: owner,
+			});
+			expect(claimed.claimedByRun).toBe("baseline-run");
+			expect(claimed.scores).toEqual(scores);
+			expect(claimed.revision).toBeGreaterThan(scored.revision);
+			expect((await adapter.get(id))?.claimedByRun).toBe("baseline-run");
+			expect((await adapter.list({ ids: [id] })).items[0]).toMatchObject({
+				scores,
+				claimedByRun: "baseline-run",
+			});
+			await expect(
+				adapter.claim({
+					id,
+					runId: "intruder",
+					command: "/baseline",
+					principalId: collaborator,
+				}),
+			).rejects.toMatchObject({ name: "WorkItemLeaseConflictError" });
+			const beat = await adapter.heartbeat({
+				id,
+				runId: "baseline-run",
+				principalId: owner,
+			});
+			expect(beat.scores).toEqual(scores);
+			const released = await adapter.release({
+				id,
+				runId: "baseline-run",
+				principalId: owner,
+			});
+			expect(released.claimedByRun).toBeUndefined();
+			expect(released.scores).toEqual(scores);
+			const cleared = await adapter.patch(
+				{
+					id,
+					expectedRevision: released.revision,
+					reason: "clear the baseline scores",
+					set: { scores: null },
+				},
+				routeAttribution(collaborator),
+			);
+			expect(cleared.scores).toBeUndefined();
+			await expect(adapter.delete(id, routeAttribution(owner))).resolves.toBe(
+				true,
+			);
+		} finally {
+			await Promise.all(
+				pools.map((pool) => pool.end({ timeout: 0 }).catch(() => undefined)),
+			);
+		}
+	}, 60_000);
 });

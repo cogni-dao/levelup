@@ -23,11 +23,12 @@
 "use client";
 
 import {
-  AuthProvider,
-  createAppDarkTheme,
-  createAppLightTheme,
-  QueryProvider,
+	AuthProvider,
+	createAppDarkTheme,
+	createAppLightTheme,
+	QueryProvider,
 } from "@cogni/node-app/providers";
+import { NodeWebMcpProvider } from "@cogni-dao/node-mcp/webmcp";
 import { RainbowKitProvider } from "@rainbow-me/rainbowkit";
 import { RainbowKitSiweNextAuthProvider } from "@rainbow-me/rainbowkit-siwe-next-auth";
 import { useTheme } from "next-themes";
@@ -37,48 +38,51 @@ import { type State, WagmiProvider } from "wagmi";
 import { wagmiConfig } from "@/shared/web3/wagmi.config";
 
 function RainbowKitThemeProvider({
-  children,
+	children,
 }: {
-  readonly children: ReactNode;
+	readonly children: ReactNode;
 }): ReactNode {
-  const { resolvedTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+	const { resolvedTheme } = useTheme();
+	const [mounted, setMounted] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+	useEffect(() => {
+		setMounted(true);
+	}, []);
 
-  const theme = useMemo(
-    () =>
-      mounted && resolvedTheme === "light"
-        ? createAppLightTheme()
-        : createAppDarkTheme(),
-    [mounted, resolvedTheme]
-  );
+	const theme = useMemo(
+		() =>
+			mounted && resolvedTheme === "light"
+				? createAppLightTheme()
+				: createAppDarkTheme(),
+		[mounted, resolvedTheme],
+	);
 
-  return <RainbowKitProvider theme={theme}>{children}</RainbowKitProvider>;
+	return <RainbowKitProvider theme={theme}>{children}</RainbowKitProvider>;
 }
 
 export function Providers({
-  children,
-  initialState,
+	children,
+	initialState,
 }: {
-  readonly children: ReactNode;
-  readonly initialState?: State | undefined;
+	readonly children: ReactNode;
+	readonly initialState?: State | undefined;
 }): ReactNode {
-  return (
-    <WagmiProvider config={wagmiConfig} initialState={initialState}>
-      <AuthProvider>
-        <QueryProvider>
-          <RainbowKitSiweNextAuthProvider
-            getSiweMessageOptions={() => ({
-              statement: "Sign in with Ethereum to the app.",
-            })}
-          >
-            <RainbowKitThemeProvider>{children}</RainbowKitThemeProvider>
-          </RainbowKitSiweNextAuthProvider>
-        </QueryProvider>
-      </AuthProvider>
-    </WagmiProvider>
-  );
+	return (
+		<WagmiProvider config={wagmiConfig} initialState={initialState}>
+			<AuthProvider>
+				<QueryProvider>
+					<RainbowKitSiweNextAuthProvider
+						getSiweMessageOptions={() => ({
+							statement: "Sign in with Ethereum to the app.",
+						})}
+					>
+						<RainbowKitThemeProvider>
+							<NodeWebMcpProvider />
+							{children}
+						</RainbowKitThemeProvider>
+					</RainbowKitSiweNextAuthProvider>
+				</QueryProvider>
+			</AuthProvider>
+		</WagmiProvider>
+	);
 }

@@ -15,68 +15,68 @@
  */
 
 import type {
-  MetricsCapability,
-  RepoCapability,
-  ScheduleCapability,
-  ToolImplementation,
-  VcsCapability,
-  WebSearchCapability,
+	MetricsCapability,
+	RepoCapability,
+	ScheduleCapability,
+	ToolImplementation,
+	VcsCapability,
+	WebSearchCapability,
 } from "@cogni/ai-tools";
 import {
-  createMetricsQueryImplementation,
-  createRepoListImplementation,
-  createRepoOpenImplementation,
-  createRepoSearchImplementation,
-  createScheduleListImplementation,
-  createScheduleManageImplementation,
-  createVcsCreateBranchImplementation,
-  createVcsFlightCandidateImplementation,
-  createVcsGetCiStatusImplementation,
-  createVcsListPrsImplementation,
-  createVcsMergePrImplementation,
-  createWebSearchImplementation,
-  createWorkItemTransitionImplementation,
-  EDO_DECIDE_NAME,
-  EDO_HYPOTHESIZE_NAME,
-  EDO_RECORD_OUTCOME_NAME,
-  GET_CURRENT_TIME_NAME,
-  KNOWLEDGE_READ_NAME,
-  KNOWLEDGE_SEARCH_NAME,
-  KNOWLEDGE_WRITE_NAME,
-  METRICS_QUERY_NAME,
-  REPO_LIST_NAME,
-  REPO_OPEN_NAME,
-  REPO_SEARCH_NAME,
-  SCHEDULE_LIST_NAME,
-  SCHEDULE_MANAGE_NAME,
-  VCS_CREATE_BRANCH_NAME,
-  VCS_FLIGHT_CANDIDATE_NAME,
-  VCS_GET_CI_STATUS_NAME,
-  VCS_LIST_PRS_NAME,
-  VCS_MERGE_PR_NAME,
-  WEB_SEARCH_NAME,
-  WORK_ITEM_QUERY_NAME,
-  WORK_ITEM_TRANSITION_NAME,
+	createMetricsQueryImplementation,
+	createRepoListImplementation,
+	createRepoOpenImplementation,
+	createRepoSearchImplementation,
+	createScheduleListImplementation,
+	createScheduleManageImplementation,
+	createVcsCreateBranchImplementation,
+	createVcsFlightCandidateImplementation,
+	createVcsGetCiStatusImplementation,
+	createVcsListPrsImplementation,
+	createVcsMergePrImplementation,
+	createWebSearchImplementation,
+	createWorkItemTransitionImplementation,
+	EDO_DECIDE_NAME,
+	EDO_HYPOTHESIZE_NAME,
+	EDO_RECORD_OUTCOME_NAME,
+	GET_CURRENT_TIME_NAME,
+	KNOWLEDGE_READ_NAME,
+	KNOWLEDGE_SEARCH_NAME,
+	KNOWLEDGE_WRITE_NAME,
+	METRICS_QUERY_NAME,
+	REPO_LIST_NAME,
+	REPO_OPEN_NAME,
+	REPO_SEARCH_NAME,
+	SCHEDULE_LIST_NAME,
+	SCHEDULE_MANAGE_NAME,
+	VCS_CREATE_BRANCH_NAME,
+	VCS_FLIGHT_CANDIDATE_NAME,
+	VCS_GET_CI_STATUS_NAME,
+	VCS_LIST_PRS_NAME,
+	VCS_MERGE_PR_NAME,
+	WEB_SEARCH_NAME,
+	WORK_ITEM_QUERY_NAME,
+	WORK_ITEM_TRANSITION_NAME,
 } from "@cogni/ai-tools";
 
 import type {
-  EdoCapability,
-  KnowledgeCapability,
+	EdoToolCapability,
+	KnowledgeCapability,
 } from "@cogni/knowledge-store/contracts";
 
 import {
-  createEdoDecideImplementation,
-  createEdoHypothesizeImplementation,
-  createEdoRecordOutcomeImplementation,
-  createGoalListImplementation,
-  createKnowledgeReadImplementation,
-  createKnowledgeSearchImplementation,
-  createKnowledgeWriteImplementation,
-  createWorkItemQueryImplementation,
-  createWorkItemReadImplementation,
-  GOAL_LIST_NAME,
-  getCurrentTimeImplementation,
-  WORK_ITEM_READ_NAME,
+	createEdoDecideImplementation,
+	createEdoHypothesizeImplementation,
+	createEdoRecordOutcomeImplementation,
+	createGoalListImplementation,
+	createKnowledgeReadImplementation,
+	createKnowledgeSearchImplementation,
+	createKnowledgeWriteImplementation,
+	createWorkItemQueryImplementation,
+	createWorkItemReadImplementation,
+	GOAL_LIST_NAME,
+	getCurrentTimeImplementation,
+	WORK_ITEM_READ_NAME,
 } from "@cogni/shared-ai-tools";
 
 import type { LevelupWorkItemCapability } from "@/bootstrap/capabilities/work-item";
@@ -86,15 +86,15 @@ import type { LevelupWorkItemCapability } from "@/bootstrap/capabilities/work-it
  * These are resolved from the container at bootstrap time.
  */
 export interface ToolBindingDeps {
-  readonly nodePublicOrigin?: string | undefined;
-  readonly knowledgeCapability: KnowledgeCapability;
-  readonly edoCapability: EdoCapability;
-  readonly metricsCapability: MetricsCapability;
-  readonly webSearchCapability: WebSearchCapability;
-  readonly repoCapability: RepoCapability;
-  readonly scheduleCapability: ScheduleCapability;
-  readonly vcsCapability: VcsCapability;
-  readonly workItemCapability: LevelupWorkItemCapability;
+	readonly nodePublicOrigin?: string | undefined;
+	readonly knowledgeCapability: KnowledgeCapability;
+	readonly edoCapability: EdoToolCapability;
+	readonly metricsCapability: MetricsCapability;
+	readonly webSearchCapability: WebSearchCapability;
+	readonly repoCapability: RepoCapability;
+	readonly scheduleCapability: ScheduleCapability;
+	readonly vcsCapability: VcsCapability;
+	readonly workItemCapability: LevelupWorkItemCapability;
 }
 
 /**
@@ -102,7 +102,7 @@ export interface ToolBindingDeps {
  * Used by tool source factory to create BoundToolRuntime with real implementations.
  */
 export type ToolBindings = Readonly<
-  Record<string, ToolImplementation<unknown, unknown>>
+	Record<string, ToolImplementation<unknown, unknown>>
 >;
 
 // Internal type for widening typed implementations
@@ -118,109 +118,109 @@ type AnyToolImplementation = ToolImplementation<unknown, unknown>;
  * @returns Map of tool ID → implementation
  */
 export function createToolBindings(deps: ToolBindingDeps): ToolBindings {
-  // Type widening: implementations are contravariant in input type, so we
-  // cast to the base type. This is safe because contractToRuntime validates
-  // at runtime via Zod schemas.
-  return {
-    // Pure tools (no I/O dependencies)
-    [GET_CURRENT_TIME_NAME]:
-      getCurrentTimeImplementation as AnyToolImplementation,
+	// Type widening: implementations are contravariant in input type, so we
+	// cast to the base type. This is safe because contractToRuntime validates
+	// at runtime via Zod schemas.
+	return {
+		// Pure tools (no I/O dependencies)
+		[GET_CURRENT_TIME_NAME]:
+			getCurrentTimeImplementation as AnyToolImplementation,
 
-    [GOAL_LIST_NAME]: createGoalListImplementation({
-      knowledgeCapability: deps.knowledgeCapability,
-      nodePublicOrigin: deps.nodePublicOrigin,
-    }) as AnyToolImplementation,
+		[GOAL_LIST_NAME]: createGoalListImplementation({
+			knowledgeCapability: deps.knowledgeCapability,
+			nodePublicOrigin: deps.nodePublicOrigin,
+		}) as AnyToolImplementation,
 
-    // Knowledge tools (Doltgres-backed knowledge store)
-    [KNOWLEDGE_SEARCH_NAME]: createKnowledgeSearchImplementation({
-      knowledgeCapability: deps.knowledgeCapability,
-      nodePublicOrigin: deps.nodePublicOrigin,
-    }) as AnyToolImplementation,
-    [KNOWLEDGE_READ_NAME]: createKnowledgeReadImplementation({
-      knowledgeCapability: deps.knowledgeCapability,
-      nodePublicOrigin: deps.nodePublicOrigin,
-    }) as AnyToolImplementation,
-    [KNOWLEDGE_WRITE_NAME]: createKnowledgeWriteImplementation({
-      knowledgeCapability: deps.knowledgeCapability,
-    }) as AnyToolImplementation,
+		// Knowledge tools (Doltgres-backed knowledge store)
+		[KNOWLEDGE_SEARCH_NAME]: createKnowledgeSearchImplementation({
+			knowledgeCapability: deps.knowledgeCapability,
+			nodePublicOrigin: deps.nodePublicOrigin,
+		}) as AnyToolImplementation,
+		[KNOWLEDGE_READ_NAME]: createKnowledgeReadImplementation({
+			knowledgeCapability: deps.knowledgeCapability,
+			nodePublicOrigin: deps.nodePublicOrigin,
+		}) as AnyToolImplementation,
+		[KNOWLEDGE_WRITE_NAME]: createKnowledgeWriteImplementation({
+			knowledgeCapability: deps.knowledgeCapability,
+		}) as AnyToolImplementation,
 
-    // EDO hypothesis-loop tools (https://node-template.cognidao.org/knowledge/edo-loop-contract)
-    // Wired to runtime EdoCapability from the container (createEdoCapability
-    // over DoltgresKnowledgeStoreAdapter + DoltgresEdoResolverAdapter).
-    [EDO_HYPOTHESIZE_NAME]: createEdoHypothesizeImplementation({
-      edoCapability: deps.edoCapability,
-    }) as AnyToolImplementation,
-    [EDO_DECIDE_NAME]: createEdoDecideImplementation({
-      edoCapability: deps.edoCapability,
-    }) as AnyToolImplementation,
-    [EDO_RECORD_OUTCOME_NAME]: createEdoRecordOutcomeImplementation({
-      edoCapability: deps.edoCapability,
-    }) as AnyToolImplementation,
+		// EDO hypothesis-loop tools (https://node-template.cognidao.org/knowledge/edo-loop-contract)
+		// Wired to runtime EdoCapability from the container (createEdoCapability
+		// over DoltgresKnowledgeStoreAdapter + DoltgresEdoResolverAdapter).
+		[EDO_HYPOTHESIZE_NAME]: createEdoHypothesizeImplementation({
+			edoCapability: deps.edoCapability,
+		}) as AnyToolImplementation,
+		[EDO_DECIDE_NAME]: createEdoDecideImplementation({
+			edoCapability: deps.edoCapability,
+		}) as AnyToolImplementation,
+		[EDO_RECORD_OUTCOME_NAME]: createEdoRecordOutcomeImplementation({
+			edoCapability: deps.edoCapability,
+		}) as AnyToolImplementation,
 
-    [METRICS_QUERY_NAME]: createMetricsQueryImplementation({
-      metricsCapability: deps.metricsCapability,
-    }) as AnyToolImplementation,
+		[METRICS_QUERY_NAME]: createMetricsQueryImplementation({
+			metricsCapability: deps.metricsCapability,
+		}) as AnyToolImplementation,
 
-    [WEB_SEARCH_NAME]: createWebSearchImplementation({
-      webSearchCapability: deps.webSearchCapability,
-    }) as AnyToolImplementation,
+		[WEB_SEARCH_NAME]: createWebSearchImplementation({
+			webSearchCapability: deps.webSearchCapability,
+		}) as AnyToolImplementation,
 
-    [REPO_LIST_NAME]: createRepoListImplementation({
-      repoCapability: deps.repoCapability,
-    }) as AnyToolImplementation,
+		[REPO_LIST_NAME]: createRepoListImplementation({
+			repoCapability: deps.repoCapability,
+		}) as AnyToolImplementation,
 
-    [REPO_OPEN_NAME]: createRepoOpenImplementation({
-      repoCapability: deps.repoCapability,
-    }) as AnyToolImplementation,
+		[REPO_OPEN_NAME]: createRepoOpenImplementation({
+			repoCapability: deps.repoCapability,
+		}) as AnyToolImplementation,
 
-    [REPO_SEARCH_NAME]: createRepoSearchImplementation({
-      repoCapability: deps.repoCapability,
-    }) as AnyToolImplementation,
+		[REPO_SEARCH_NAME]: createRepoSearchImplementation({
+			repoCapability: deps.repoCapability,
+		}) as AnyToolImplementation,
 
-    [SCHEDULE_LIST_NAME]: createScheduleListImplementation({
-      scheduleCapability: deps.scheduleCapability,
-    }) as AnyToolImplementation,
+		[SCHEDULE_LIST_NAME]: createScheduleListImplementation({
+			scheduleCapability: deps.scheduleCapability,
+		}) as AnyToolImplementation,
 
-    [SCHEDULE_MANAGE_NAME]: createScheduleManageImplementation({
-      scheduleCapability: deps.scheduleCapability,
-    }) as AnyToolImplementation,
+		[SCHEDULE_MANAGE_NAME]: createScheduleManageImplementation({
+			scheduleCapability: deps.scheduleCapability,
+		}) as AnyToolImplementation,
 
-    [VCS_CREATE_BRANCH_NAME]: createVcsCreateBranchImplementation({
-      vcsCapability: deps.vcsCapability,
-    }) as AnyToolImplementation,
+		[VCS_CREATE_BRANCH_NAME]: createVcsCreateBranchImplementation({
+			vcsCapability: deps.vcsCapability,
+		}) as AnyToolImplementation,
 
-    [VCS_FLIGHT_CANDIDATE_NAME]: createVcsFlightCandidateImplementation({
-      vcsCapability: deps.vcsCapability,
-    }) as AnyToolImplementation,
+		[VCS_FLIGHT_CANDIDATE_NAME]: createVcsFlightCandidateImplementation({
+			vcsCapability: deps.vcsCapability,
+		}) as AnyToolImplementation,
 
-    [VCS_GET_CI_STATUS_NAME]: createVcsGetCiStatusImplementation({
-      vcsCapability: deps.vcsCapability,
-    }) as AnyToolImplementation,
+		[VCS_GET_CI_STATUS_NAME]: createVcsGetCiStatusImplementation({
+			vcsCapability: deps.vcsCapability,
+		}) as AnyToolImplementation,
 
-    [VCS_LIST_PRS_NAME]: createVcsListPrsImplementation({
-      vcsCapability: deps.vcsCapability,
-    }) as AnyToolImplementation,
+		[VCS_LIST_PRS_NAME]: createVcsListPrsImplementation({
+			vcsCapability: deps.vcsCapability,
+		}) as AnyToolImplementation,
 
-    [VCS_MERGE_PR_NAME]: createVcsMergePrImplementation({
-      vcsCapability: deps.vcsCapability,
-    }) as AnyToolImplementation,
+		[VCS_MERGE_PR_NAME]: createVcsMergePrImplementation({
+			vcsCapability: deps.vcsCapability,
+		}) as AnyToolImplementation,
 
-    [WORK_ITEM_QUERY_NAME]: createWorkItemQueryImplementation({
-      workItemCapability: deps.workItemCapability,
-      nodePublicOrigin: deps.nodePublicOrigin,
-    }) as AnyToolImplementation,
+		[WORK_ITEM_QUERY_NAME]: createWorkItemQueryImplementation({
+			workItemCapability: deps.workItemCapability,
+			nodePublicOrigin: deps.nodePublicOrigin,
+		}) as AnyToolImplementation,
 
-    // task.0118: the single-item envelope (moves → metric → KPI → goal chain, optional links).
-    [WORK_ITEM_READ_NAME]: createWorkItemReadImplementation({
-      workItemCapability: deps.workItemCapability,
-      nodePublicOrigin: deps.nodePublicOrigin,
-    }) as AnyToolImplementation,
+		// task.0118: the single-item envelope (moves → metric → KPI → goal chain, optional links).
+		[WORK_ITEM_READ_NAME]: createWorkItemReadImplementation({
+			workItemCapability: deps.workItemCapability,
+			nodePublicOrigin: deps.nodePublicOrigin,
+		}) as AnyToolImplementation,
 
-    // LevelUp's local transition tool; the published ai-tools carry `core__work_item_update` instead.
-    [WORK_ITEM_TRANSITION_NAME]: createWorkItemTransitionImplementation({
-      workItemCapability: deps.workItemCapability as unknown as Parameters<
-        typeof createWorkItemTransitionImplementation
-      >[0]["workItemCapability"],
-    }) as AnyToolImplementation,
-  };
+		// LevelUp's local transition tool; the published ai-tools carry `core__work_item_update` instead.
+		[WORK_ITEM_TRANSITION_NAME]: createWorkItemTransitionImplementation({
+			workItemCapability: deps.workItemCapability as unknown as Parameters<
+				typeof createWorkItemTransitionImplementation
+			>[0]["workItemCapability"],
+		}) as AnyToolImplementation,
+	};
 }

@@ -112,7 +112,7 @@ describe("proxy — page-level routing", () => {
 		mockGetToken.mockResolvedValue(null);
 
 		const res = await proxy(
-			makeRequest("/knowledge/inbox/contrib-example-123"),
+			makeRequest("/knowledge/contributions/contrib-example-123"),
 		);
 
 		expectRedirectTo(res, "/");
