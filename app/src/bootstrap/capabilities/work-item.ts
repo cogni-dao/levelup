@@ -138,7 +138,7 @@ export function createWorkItemCapability(
 		async read(id, options) {
 			const result = await list({ ids: [id], limit: 1 });
 			const item = result.items
-				.map(toWorkItemInfo)
+				.map((entry) => toWorkItemInfo(entry))
 				.find((entry) => entry.id === id);
 			if (!item) return null;
 			// ONE_COMPOSITION: the same `composeItemEnvelope` the HTTP facade calls.
@@ -156,14 +156,16 @@ export function createWorkItemCapability(
 
 		async query(params): Promise<readonly WorkItemInfo[]> {
 			const result = await list(params);
-			return withMoveReadings(result.items.map(toWorkItemInfo));
+			return withMoveReadings(
+				result.items.map((entry) => toWorkItemInfo(entry)),
+			);
 		},
 
 		/** Paginated read: a complete backlog snapshot follows `nextCursor` to the end. */
 		async queryPage(params) {
 			const result = await list(params);
 			return {
-				items: result.items.map(toWorkItemInfo),
+				items: result.items.map((entry) => toWorkItemInfo(entry)),
 				...(result.nextCursor !== undefined && {
 					nextCursor: result.nextCursor,
 				}),
