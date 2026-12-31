@@ -156,7 +156,9 @@ export function createWorkItemCapability(
 
 		async query(params): Promise<readonly WorkItemInfo[]> {
 			const result = await list(params);
-			return withMoveReadings(result.items.map((entry) => toWorkItemInfo(entry)));
+			return withMoveReadings(
+				result.items.map((entry) => toWorkItemInfo(entry)),
+			);
 		},
 
 		/** Paginated read: a complete backlog snapshot follows `nextCursor` to the end. */
