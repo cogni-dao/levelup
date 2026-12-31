@@ -279,7 +279,7 @@ export async function listWorkItems(
 	try {
 		const result = await container.doltgresWorkItems.list(queryShared);
 		return {
-			items: result.items.map(toDto),
+			items: result.items.map((entry) => toDto(entry)),
 			pageInfo: result.pageInfo,
 			...(result.pageInfo.endCursor !== null && {
 				nextCursor: result.pageInfo.endCursor,
@@ -293,7 +293,7 @@ export async function listWorkItems(
 	try {
 		const result = await container.workItemQuery.list(queryShared);
 		return {
-			items: result.items.map(toDto),
+			items: result.items.map((entry) => toDto(entry)),
 			pageInfo: {
 				endCursor: result.nextCursor ?? null,
 				hasMore: result.nextCursor !== undefined,
